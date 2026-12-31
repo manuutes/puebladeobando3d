@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
-import geoData from '../export.geojson';
+import geoData from '../export.geojson' with { type: 'json' };
 
 function showError(err) {
   const box = document.createElement('div');
