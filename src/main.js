@@ -123,7 +123,47 @@ try {
   const roadMat = new THREE.MeshStandardMaterial({ color: '#3f3d3a', roughness: 0.9 });
   const trackMat = new THREE.MeshStandardMaterial({ color: '#8f7d63', roughness: 0.95 });
 
+  // Materiales y geometría base para casas extremeñas
+  const wallMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.88 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: '#b85d3b', roughness: 0.85 });
+  const roofGeo = new THREE.ConeGeometry(1, 1, 4);
+  roofGeo.rotateY(Math.PI / 4);
+
+  const placedHouses = [];
   let roadCount = 0;
+  let houseCount = 0;
+
+  function canPlaceHouse(x, z, minDist) {
+    const minSq = minDist * minDist;
+    for (let i = 0; i < placedHouses.length; i++) {
+      const dx = x - placedHouses[i][0];
+      const dz = z - placedHouses[i][1];
+      if (dx * dx + dz * dz < minSq) return false;
+    }
+    return true;
+  }
+
+  function addHouse(x, z, angle, w, h, d) {
+    const house = new THREE.Group();
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+    wall.position.y = h / 2;
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    house.add(wall);
+
+    const roofH = 1.6 + Math.random() * 0.9;
+    const roof = new THREE.Mesh(roofGeo, roofMat);
+    roof.scale.set(w * 0.78, roofH, d * 0.78);
+    roof.position.y = h + roofH / 2 - 0.05;
+    roof.castShadow = true;
+    house.add(roof);
+
+    house.position.set(x, 0, z);
+    house.rotation.y = angle;
+    scene.add(house);
+    placedHouses.push([x, z]);
+    houseCount++;
+  }
 
   for (const f of features) {
     const g = f && f.geometry;
@@ -141,6 +181,7 @@ try {
 
     const width = roadWidthFromType(props.highway);
     const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
+    const isUrban = ['residential', 'unclassified', 'tertiary', 'secondary'].includes(props.highway);
     const mat = isTrack ? trackMat : roadMat;
 
     for (let i = 0; i < pts.length - 1; i++) {
@@ -155,12 +196,37 @@ try {
       seg.receiveShadow = true;
       scene.add(seg);
       roadCount++;
+
+      // Añadir casas a los lados de calles urbanas (sin pasarse de cantidad)
+      if (isUrban && len > 14 && houseCount < 260) {
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dirLen = Math.hypot(dx, dz) || 1;
+        const nx = -dz / dirLen;
+        const nz = dx / dirLen;
+        const angle = Math.atan2(dx, dz);
+
+        const midX = (a.x + b.x) / 2;
+        const midZ = (a.z + b.z) / 2;
+        const offset = width / 2 + 7.5;
+
+        for (const side of [-1, 1]) {
+          const hx = midX + nx * offset * side;
+          const hz = midZ + nz * offset * side;
+          if (Math.hypot(hx, hz) < 550 && canPlaceHouse(hx, hz, 12)) {
+            const w = 6 + ((houseCount * 3) % 4);
+            const d = 7 + ((houseCount * 5) % 5);
+            const h = 4.2 + ((houseCount * 2) % 3) * 1.4;
+            addHouse(hx, hz, angle, w, h, d);
+          }
+        }
+      }
     }
   }
 
   const missionEl = document.getElementById('mission');
   if (missionEl) {
-    missionEl.textContent = `Puebla de Obando (${roadCount} tramos reales) — WASD / Flechas`;
+    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${houseCount} casas) — WASD / Flechas`;
   }
 
   const keys = {};
