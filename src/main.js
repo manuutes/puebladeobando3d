@@ -122,6 +122,8 @@ try {
 
   const roadMat = new THREE.MeshStandardMaterial({ color: '#3f3d3a', roughness: 0.9 });
   const trackMat = new THREE.MeshStandardMaterial({ color: '#8f7d63', roughness: 0.95 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: '#cfc7b8', roughness: 0.92 });
+  const dashMat = new THREE.MeshStandardMaterial({ color: '#e8d79b', roughness: 0.8 });
 
   let roadCount = 0;
 
@@ -141,6 +143,7 @@ try {
 
     const width = roadWidthFromType(props.highway);
     const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
+    const isMainRoad = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(props.highway);
     const mat = isTrack ? trackMat : roadMat;
 
     for (let i = 0; i < pts.length - 1; i++) {
@@ -150,11 +153,26 @@ try {
       if (len < 0.2) continue;
 
       const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len), mat);
-      seg.position.set((a.x + b.x) / 2, 0.04, (a.z + b.z) / 2);
-      seg.lookAt(b.x, 0.04, b.z);
+      seg.position.set((a.x + b.x) / 2, 0.055, (a.z + b.z) / 2);
+      seg.lookAt(b.x, 0.055, b.z);
       seg.receiveShadow = true;
       scene.add(seg);
       roadCount++;
+
+      if (!isTrack) {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 1.4, 0.05, len), curbMat);
+        curb.position.set((a.x + b.x) / 2, 0.02, (a.z + b.z) / 2);
+        curb.lookAt(b.x, 0.02, b.z);
+        curb.receiveShadow = true;
+        scene.add(curb);
+      }
+
+      if (isMainRoad && len > 6) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, Math.min(len * 0.55, 5)), dashMat);
+        dash.position.set((a.x + b.x) / 2, 0.105, (a.z + b.z) / 2);
+        dash.lookAt(b.x, 0.105, b.z);
+        scene.add(dash);
+      }
     }
   }
 
