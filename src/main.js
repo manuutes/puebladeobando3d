@@ -192,6 +192,58 @@ function setupTouchControls(keys) {
   });
 }
 
+function getOrCreateStreetBadge(missionEl) {
+  let badge = document.getElementById('street-name');
+  if (!badge) {
+    badge = document.createElement('div');
+    badge.id = 'street-name';
+    badge.style.cssText =
+      'position:fixed;top:48px;left:14px;z-index:35;background:rgba(20,18,16,0.72);color:#fff3df;padding:6px 12px;border-radius:8px;font-family:system-ui,-apple-system,sans-serif;font-size:14px;font-weight:600;letter-spacing:0.2px;backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,0.18);pointer-events:none;';
+    if (missionEl && missionEl.parentElement) {
+      missionEl.insertAdjacentElement('afterend', badge);
+    } else {
+      document.body.appendChild(badge);
+    }
+  }
+  return badge;
+}
+
+function distToSegmentSq(px, pz, ax, az, bx, bz) {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const wx = px - ax;
+  const wz = pz - az;
+  const lenSq = vx * vx + vz * vz;
+  let t = lenSq > 0 ? (wx * vx + wz * vz) / lenSq : 0;
+  t = Math.max(0, Math.min(1, t));
+  const cx = ax + t * vx;
+  const cz = az + t * vz;
+  const dx = px - cx;
+  const dz = pz - cz;
+  return dx * dx + dz * dz;
+}
+
+function fallbackRoadLabel(highway) {
+  switch (highway) {
+    case 'motorway':
+    case 'trunk':
+      return 'Autovía / Carretera principal';
+    case 'primary':
+    case 'secondary':
+    case 'tertiary':
+      return 'Carretera comarcal';
+    case 'residential':
+    case 'unclassified':
+      return 'Calle sin nombre';
+    case 'service':
+      return 'Vía de servicio';
+    case 'track':
+      return 'Camino rural';
+    default:
+      return 'Sendero';
+  }
+}
+
 async function init() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#e8b288');
@@ -254,6 +306,37 @@ async function init() {
   let speed = 0;
   const speedEl = document.getElementById('speed');
   const missionEl = document.getElementById('mission');
+  const streetBadge = getOrCreateStreetBadge(missionEl);
+  streetBadge.textContent = 'Buscando calle...';
+
+  const roadSegments = [];
+  let lastStreetText = '';
+  let frameCounter = 0;
+
+  function updateCurrentStreet() {
+    if (!roadSegments.length) return;
+    const px = player.position.x;
+    const pz = player.position.z;
+
+    let bestDistSq = Infinity;
+    let bestLabel = '';
+
+    for (let i = 0; i < roadSegments.length; i++) {
+      const seg = roadSegments[i];
+      const dSq = distToSegmentSq(px, pz, seg.ax, seg.az, seg.bx, seg.bz);
+      const maxReach = seg.width * 0.5 + 14;
+      if (dSq <= maxReach * maxReach && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestLabel = seg.label;
+      }
+    }
+
+    const nextText = bestLabel ? `Calle: ${bestLabel}` : 'Fuera de vía principal';
+    if (nextText !== lastStreetText) {
+      lastStreetText = nextText;
+      streetBadge.textContent = nextText;
+    }
+  }
 
   function animate() {
     requestAnimationFrame(animate);
@@ -274,6 +357,12 @@ async function init() {
     camera.lookAt(player.position.x, player.position.y + 2, player.position.z);
 
     if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
+
+    frameCounter++;
+    if (frameCounter % 6 === 0) {
+      updateCurrentStreet();
+    }
+
     renderer.render(scene, camera);
   }
   animate();
@@ -292,6 +381,7 @@ async function init() {
     if (missionEl) {
       missionEl.textContent = `${err.message} (conduce libremente)`;
     }
+    streetBadge.textContent = 'Sin datos de calles';
     return;
   }
 
@@ -310,6 +400,76 @@ async function init() {
   const placedHouses = [];
   let roadCount = 0;
   let houseCount = 0;
+
+  for (const f of features) {
+    const g = f && f.geometry;
+    const props = (f && f.properties) || {};
+    if (!g || g.type !== 'LineString' || !props.highway) continue;
+
+    const pts = [];
+    for (const [lon, lat] of g.coordinates) {
+      const [x, z] = projectToMeters(lon, lat, refLon, refLat);
+      if (Math.hypot(x, z) <= MAX_RADIUS_METERS) {
+        pts.push(new THREE.Vector3(x, 0.05, z));
+      }
+    }
+    if (pts.length < 2) continue;
+
+    const rawName = typeof props.name === 'string' ? props.name.trim() : '';
+    const label = rawName || fallbackRoadLabel(props.highway);
+
+    const width = roadWidthFromType(props.highway);
+    const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
+    const isUrban = ['residential', 'unclassified', 'tertiary', 'secondary'].includes(props.highway);
+    const mat = isTrack ? trackMat : roadMat;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = a.distanceTo(b);
+      if (len < 0.2) continue;
+
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len), mat);
+      seg.position.set((a.x + b.x) / 2, 0.04, (a.z + b.z) / 2);
+      seg.lookAt(b.x, 0.04, b.z);
+      seg.receiveShadow = true;
+      scene.add(seg);
+      roadCount++;
+
+      roadSegments.push({
+        ax: a.x,
+        az: a.z,
+        bx: b.x,
+        bz: b.z,
+        width,
+        label,
+      });
+
+      if (isUrban && len > 14 && houseCount < 260) {
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dirLen = Math.hypot(dx, dz) || 1;
+        const nx = -dz / dirLen;
+        const nz = dx / dirLen;
+        const angle = Math.atan2(dx, dz);
+
+        const midX = (a.x + b.x) / 2;
+        const midZ = (a.z + b.z) / 2;
+        const offset = width / 2 + 7.5;
+
+        for (const side of [-1, 1]) {
+          const hx = midX + nx * offset * side;
+          const hz = midZ + nz * offset * side;
+          if (Math.hypot(hx, hz) < 550 && canPlaceHouse(hx, hz, 12)) {
+            const w = 6 + ((houseCount * 3) % 4);
+            const d = 7 + ((houseCount * 5) % 5);
+            const h = 4.2 + ((houseCount * 2) % 3) * 1.4;
+            addHouse(hx, hz, angle, w, h, d);
+          }
+        }
+      }
+    }
+  }
 
   function canPlaceHouse(x, z, minDist) {
     const minSq = minDist * minDist;
@@ -343,67 +503,10 @@ async function init() {
     houseCount++;
   }
 
-  for (const f of features) {
-    const g = f && f.geometry;
-    const props = (f && f.properties) || {};
-    if (!g || g.type !== 'LineString' || !props.highway) continue;
-
-    const pts = [];
-    for (const [lon, lat] of g.coordinates) {
-      const [x, z] = projectToMeters(lon, lat, refLon, refLat);
-      if (Math.hypot(x, z) <= MAX_RADIUS_METERS) {
-        pts.push(new THREE.Vector3(x, 0.05, z));
-      }
-    }
-    if (pts.length < 2) continue;
-
-    const width = roadWidthFromType(props.highway);
-    const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
-    const isUrban = ['residential', 'unclassified', 'tertiary', 'secondary'].includes(props.highway);
-    const mat = isTrack ? trackMat : roadMat;
-
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i];
-      const b = pts[i + 1];
-      const len = a.distanceTo(b);
-      if (len < 0.2) continue;
-
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len), mat);
-      seg.position.set((a.x + b.x) / 2, 0.04, (a.z + b.z) / 2);
-      seg.lookAt(b.x, 0.04, b.z);
-      seg.receiveShadow = true;
-      scene.add(seg);
-      roadCount++;
-
-      if (isUrban && len > 14 && houseCount < 260) {
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const dirLen = Math.hypot(dx, dz) || 1;
-        const nx = -dz / dirLen;
-        const nz = dx / dirLen;
-        const angle = Math.atan2(dx, dz);
-
-        const midX = (a.x + b.x) / 2;
-        const midZ = (a.z + b.z) / 2;
-        const offset = width / 2 + 7.5;
-
-        for (const side of [-1, 1]) {
-          const hx = midX + nx * offset * side;
-          const hz = midZ + nz * offset * side;
-          if (Math.hypot(hx, hz) < 550 && canPlaceHouse(hx, hz, 12)) {
-            const w = 6 + ((houseCount * 3) % 4);
-            const d = 7 + ((houseCount * 5) % 5);
-            const h = 4.2 + ((houseCount * 2) % 3) * 1.4;
-            addHouse(hx, hz, angle, w, h, d);
-          }
-        }
-      }
-    }
-  }
-
   if (missionEl) {
     missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${houseCount} casas) — WASD / Flechas`;
   }
+  updateCurrentStreet();
 }
 
 init().catch(showError);
