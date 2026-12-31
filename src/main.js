@@ -3,7 +3,7 @@ import './style.css';
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#e8b288');
-scene.fog = new THREE.FogExp2('#e8b288', 0.0085);
+scene.fog = new THREE.FogExp2('#e8b288', 0.008);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 300);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -13,15 +13,15 @@ renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
 
 // Luz de atardecer extremeño
-const hemi = new THREE.HemisphereLight('#fff2dc', '#8c6d53', 0.85);
+const hemi = new THREE.HemisphereLight('#fff2dc', '#8c6d53', 0.9);
 scene.add(hemi);
 
 const sun = new THREE.DirectionalLight('#ffbe73', 1.6);
-sun.position.set(45, 32, -25);
+sun.position.set(45, 35, -25);
 sun.castShadow = true;
 scene.add(sun);
 
-// Suelo y calles básicas
+// Suelo base
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(240, 240),
   new THREE.MeshStandardMaterial({ color: '#c9b382', roughness: 0.95 })
@@ -30,24 +30,118 @@ ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-const roadMat = new THREE.MeshStandardMaterial({ color: '#464340', roughness: 0.9 });
+// Carreteras y aceras
+const roadMat = new THREE.MeshStandardMaterial({ color: '#3f3d3a', roughness: 0.9 });
+const sidewalkMat = new THREE.MeshStandardMaterial({ color: '#d8d0c3', roughness: 0.85 });
+const lineMat = new THREE.MeshStandardMaterial({ color: '#f5efe6', roughness: 0.8 });
+
 const roadX = new THREE.Mesh(new THREE.PlaneGeometry(240, 12), roadMat);
 roadX.rotation.x = -Math.PI / 2;
 roadX.position.y = 0.03;
+roadX.receiveShadow = true;
 scene.add(roadX);
 
 const roadZ = new THREE.Mesh(new THREE.PlaneGeometry(12, 240), roadMat);
 roadZ.rotation.x = -Math.PI / 2;
 roadZ.position.y = 0.03;
+roadZ.receiveShadow = true;
 scene.add(roadZ);
 
-// Casas blancas con tejado de teja (base procedural)
-const wallMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.85 });
-const roofMat = new THREE.MeshStandardMaterial({ color: '#b85d3b', roughness: 0.85 });
+// Aceras (elevadas un poco sobre la carretera)
+function addSidewalk(w, d, x, z) {
+  const sw = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, d), sidewalkMat);
+  sw.position.set(x, 0.125, z);
+  sw.receiveShadow = true;
+  scene.add(sw);
+}
+addSidewalk(240, 2.5, 0, -7.25);
+addSidewalk(240, 2.5, 0, 7.25);
+addSidewalk(2.5, 240, -7.25, 0);
+addSidewalk(2.5, 240, 7.25, 0);
 
-function addHouse(x, z, w = 8, d = 8, h = 5) {
+// Líneas discontinuas de la carretera
+for (let i = -110; i <= 110; i += 8) {
+  if (Math.abs(i) < 10) continue; // Deja libre el cruce
+  const dashX = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.35), lineMat);
+  dashX.rotation.x = -Math.PI / 2;
+  dashX.position.set(i, 0.05, 0);
+  scene.add(dashX);
+
+  const dashZ = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 3.8), lineMat);
+  dashZ.rotation.x = -Math.PI / 2;
+  dashZ.position.set(0, 0.05, i);
+  scene.add(dashZ);
+}
+
+// Textura procedural para las fachadas (pared encalada, zócalo, puerta y ventanas)
+function createFacadeTexture(zocaloColor = '#b08968', hasDoor = true) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  // Pared blanca encalada
+  ctx.fillStyle = '#f4efe6';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Zócalo inferior
+  ctx.fillStyle = zocaloColor;
+  ctx.fillRect(0, 196, 256, 60);
+
+  // Puerta de madera (solo en fachada principal)
+  if (hasDoor) {
+    ctx.fillStyle = '#5c3a21';
+    ctx.fillRect(102, 140, 52, 116);
+    ctx.strokeStyle = '#3b2413';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(102, 140, 52, 116);
+    // Pomo
+    ctx.fillStyle = '#e0c068';
+    ctx.beginPath();
+    ctx.arc(142, 200, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Ventanas con marco y cristal oscuro
+  const windows = hasDoor ? [[28, 72], [176, 72]] : [[44, 72], [156, 72]];
+  windows.forEach(([x, y]) => {
+    ctx.fillStyle = '#3a4f5c';
+    ctx.fillRect(x, y, 52, 62);
+    ctx.strokeStyle = '#d9d2c5';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(x, y, 52, 62);
+    // Cruz de la ventana
+    ctx.beginPath();
+    ctx.moveTo(x + 26, y);
+    ctx.lineTo(x + 26, y + 62);
+    ctx.moveTo(x, y + 31);
+    ctx.lineTo(x + 52, y + 31);
+    ctx.stroke();
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const roofMat = new THREE.MeshStandardMaterial({ color: '#b85d3b', roughness: 0.85 });
+const zocalos = ['#8d7b68', '#5e7a8c', '#b08968', '#a0937d'];
+
+function addHouse(x, z, w = 8, d = 8, h = 5, faceZ = 1) {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  const zColor = zocalos[Math.abs(Math.round(x + z)) % zocalos.length];
+
+  const frontMat = new THREE.MeshStandardMaterial({ map: createFacadeTexture(zColor, true), roughness: 0.85 });
+  const sideMat = new THREE.MeshStandardMaterial({ map: createFacadeTexture(zColor, false), roughness: 0.85 });
+  const topMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.9 });
+
+  const materials = [
+    sideMat, sideMat, topMat, topMat,
+    faceZ > 0 ? frontMat : sideMat,
+    faceZ < 0 ? frontMat : sideMat,
+  ];
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), materials);
   body.position.y = h / 2;
   body.castShadow = true;
   body.receiveShadow = true;
@@ -65,11 +159,11 @@ function addHouse(x, z, w = 8, d = 8, h = 5) {
 
 for (let i = -4; i <= 4; i++) {
   if (i === 0) continue;
-  addHouse(i * 14, -14, 8, 7, 4.5 + (Math.abs(i) % 2) * 1.5);
-  addHouse(i * 14, 14, 8, 7, 4.5 + ((i + 1) % 2) * 1.2);
+  addHouse(i * 14, -14, 8, 7, 4.8 + (Math.abs(i) % 2) * 1.4, 1);
+  addHouse(i * 14, 14, 8, 7, 4.8 + ((i + 1) % 2) * 1.2, -1);
 }
 
-// Vehículo provisional (luego lo cambiamos por tu tractor.glb)
+// Vehículo provisional con ruedas (luego lo cambiamos por tractor.glb)
 const player = new THREE.Group();
 const chassis = new THREE.Mesh(
   new THREE.BoxGeometry(2.2, 1.3, 4.2),
@@ -78,6 +172,21 @@ const chassis = new THREE.Mesh(
 chassis.position.y = 1.2;
 chassis.castShadow = true;
 player.add(chassis);
+
+const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.45, 16);
+wheelGeo.rotateZ(Math.PI / 2);
+const wheelMat = new THREE.MeshStandardMaterial({ color: '#222222', roughness: 0.9 });
+[
+  [-1.2, 0.55, 1.3],
+  [1.2, 0.55, 1.3],
+  [-1.2, 0.55, -1.3],
+  [1.2, 0.55, -1.3],
+].forEach(([wx, wy, wz]) => {
+  const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+  wheel.position.set(wx, wy, wz);
+  wheel.castShadow = true;
+  player.add(wheel);
+});
 scene.add(player);
 
 const keys = {};
