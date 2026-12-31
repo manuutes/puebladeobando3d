@@ -92,6 +92,106 @@ async function fetchGeoData() {
   throw new Error(`No se pudo cargar export.geojson (${lastStatus})`);
 }
 
+function setupTouchControls(keys) {
+  const style = document.createElement('style');
+  style.textContent = `
+    .touch-controls {
+      position: fixed;
+      inset: auto 0 22px 0;
+      display: none;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding: 0 20px;
+      pointer-events: none;
+      z-index: 40;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    @media (hover: none) and (pointer: coarse), (max-width: 900px) {
+      .touch-controls {
+        display: flex;
+      }
+    }
+    .touch-group {
+      display: flex;
+      gap: 14px;
+      pointer-events: auto;
+    }
+    .touch-group.pedals {
+      flex-direction: column-reverse;
+    }
+    .touch-btn {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      background: rgba(20, 18, 16, 0.55);
+      color: #fff;
+      font-size: 24px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .touch-btn.active {
+      background: rgba(255, 190, 115, 0.85);
+      color: #1f1610;
+      border-color: #fff;
+      transform: scale(0.94);
+    }
+    .touch-btn.gas {
+      width: 72px;
+      height: 72px;
+      background: rgba(43, 122, 61, 0.7);
+    }
+    .touch-btn.brake {
+      width: 60px;
+      height: 60px;
+      background: rgba(155, 44, 44, 0.7);
+    }
+  `;
+  document.head.appendChild(style);
+
+  const container = document.createElement('div');
+  container.className = 'touch-controls';
+  container.innerHTML = `
+    <div class="touch-group">
+      <button class="touch-btn" data-key="arrowleft" aria-label="Izquierda">◀</button>
+      <button class="touch-btn" data-key="arrowright" aria-label="Derecha">▶</button>
+    </div>
+    <div class="touch-group pedals">
+      <button class="touch-btn brake" data-key="arrowdown" aria-label="Frenar">▼</button>
+      <button class="touch-btn gas" data-key="arrowup" aria-label="Acelerar">▲</button>
+    </div>
+  `;
+  document.body.appendChild(container);
+
+  container.querySelectorAll('.touch-btn').forEach((btn) => {
+    const key = btn.getAttribute('data-key');
+
+    const press = (e) => {
+      e.preventDefault();
+      keys[key] = true;
+      btn.classList.add('active');
+    };
+    const release = (e) => {
+      e.preventDefault();
+      keys[key] = false;
+      btn.classList.remove('active');
+    };
+
+    btn.addEventListener('pointerdown', press);
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('pointerleave', release);
+  });
+}
+
 async function init() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#e8b288');
@@ -148,6 +248,8 @@ async function init() {
   const keys = {};
   window.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = true));
   window.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = false));
+
+  setupTouchControls(keys);
 
   let speed = 0;
   const speedEl = document.getElementById('speed');
