@@ -120,13 +120,8 @@ try {
   const features = Array.isArray(geoData && geoData.features) ? geoData.features : [];
   const [refLon, refLat] = computeCenter(features);
 
-  const roadMat = new THREE.MeshStandardMaterial({ color: '#2b2a28', roughness: 0.9 });
+  const roadMat = new THREE.MeshStandardMaterial({ color: '#3f3d3a', roughness: 0.9 });
   const trackMat = new THREE.MeshStandardMaterial({ color: '#8f7d63', roughness: 0.95 });
-  const curbMat = new THREE.MeshStandardMaterial({ color: '#ebe4d5', roughness: 0.92 });
-  const dashMat = new THREE.MeshStandardMaterial({ color: '#e8d79b', roughness: 0.8 });
-
-  const curbHeight = 0.14;
-  const roadHeight = 0.08;
 
   let roadCount = 0;
 
@@ -146,7 +141,6 @@ try {
 
     const width = roadWidthFromType(props.highway);
     const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
-    const isMainRoad = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(props.highway);
     const mat = isTrack ? trackMat : roadMat;
 
     for (let i = 0; i < pts.length - 1; i++) {
@@ -155,35 +149,18 @@ try {
       const len = a.distanceTo(b);
       if (len < 0.2) continue;
 
-      if (!isTrack) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 3.0, curbHeight, len), curbMat);
-        curb.position.set((a.x + b.x) / 2, curbHeight / 2, (a.z + b.z) / 2);
-        curb.lookAt(b.x, curbHeight / 2, b.z);
-        curb.receiveShadow = true;
-        scene.add(curb);
-      }
-
-      const roadY = isTrack ? 0.05 : curbHeight + roadHeight / 2 - 0.02;
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, roadHeight, len), mat);
-      seg.position.set((a.x + b.x) / 2, roadY, (a.z + b.z) / 2);
-      seg.lookAt(b.x, roadY, b.z);
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len), mat);
+      seg.position.set((a.x + b.x) / 2, 0.04, (a.z + b.z) / 2);
+      seg.lookAt(b.x, 0.04, b.z);
       seg.receiveShadow = true;
       scene.add(seg);
       roadCount++;
-
-      if (isMainRoad && len > 6) {
-        const dashY = roadY + roadHeight / 2 + 0.02;
-        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.03, Math.min(len * 0.55, 5)), dashMat);
-        dash.position.set((a.x + b.x) / 2, dashY, (a.z + b.z) / 2);
-        dash.lookAt(b.x, dashY, b.z);
-        scene.add(dash);
-      }
     }
   }
 
   const missionEl = document.getElementById('mission');
   if (missionEl) {
-    missionEl.textContent = `Puebla de Obando v2 (${roadCount} tramos reales) — WASD / Flechas`;
+    missionEl.textContent = `Puebla de Obando (${roadCount} tramos reales) — WASD / Flechas`;
   }
 
   const keys = {};
