@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import './style.css';
-import geoData from '../export.geojson' with { type: 'json' };
 
 function showError(err) {
   const box = document.createElement('div');
@@ -64,7 +63,36 @@ function computeCenter(features) {
   return count ? [sumLon / count, sumLat / count] : [-6.625, 39.21];
 }
 
-try {
+async function fetchGeoData() {
+  const candidates = [
+    `${import.meta.env.BASE_URL || '/'}export.geojson`,
+    './export.geojson',
+    '/export.geojson',
+  ];
+  const uniqueUrls = [...new Set(candidates)];
+  let lastStatus = 'sin respuesta';
+
+  for (const url of uniqueUrls) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) {
+        lastStatus = `${url} -> HTTP ${res.status}`;
+        continue;
+      }
+      const data = await res.json();
+      if (data && Array.isArray(data.features)) {
+        return { data, sourceUrl: url };
+      }
+      lastStatus = `${url} -> JSON sin features`;
+    } catch (err) {
+      lastStatus = `${url} -> ${err && err.message ? err.message : String(err)}`;
+    }
+  }
+
+  throw new Error(`No se pudo cargar export.geojson (${lastStatus})`);
+}
+
+async function init() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#e8b288');
   scene.fog = new THREE.FogExp2('#e8b288', 0.0022);
@@ -117,7 +145,55 @@ try {
   });
   scene.add(player);
 
-  const features = Array.isArray(geoData && geoData.features) ? geoData.features : [];
+  const keys = {};
+  window.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = true));
+  window.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = false));
+
+  let speed = 0;
+  const speedEl = document.getElementById('speed');
+  const missionEl = document.getElementById('mission');
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const accel = keys['w'] || keys['arrowup'] ? 0.55 : keys['s'] || keys['arrowdown'] ? -0.35 : 0;
+    speed = THREE.MathUtils.clamp((speed + accel) * 0.96, -18, 42);
+
+    const turn = (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
+    if (Math.abs(speed) > 0.2) {
+      player.rotation.y += turn * 0.035 * Math.sign(speed);
+    }
+
+    player.position.x += Math.sin(player.rotation.y) * speed * 0.08;
+    player.position.z += Math.cos(player.rotation.y) * speed * 0.08;
+
+    const camOffset = new THREE.Vector3(0, 14, -24).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
+    camera.position.lerp(player.position.clone().add(camOffset), 0.1);
+    camera.lookAt(player.position.x, player.position.y + 2, player.position.z);
+
+    if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  let geoData;
+  try {
+    const loaded = await fetchGeoData();
+    geoData = loaded.data;
+  } catch (err) {
+    if (missionEl) {
+      missionEl.textContent = `${err.message} (conduce libremente)`;
+    }
+    return;
+  }
+
+  const features = Array.isArray(geoData.features) ? geoData.features : [];
   const [refLon, refLat] = computeCenter(features);
 
   const roadMat = new THREE.MeshStandardMaterial({ color: '#3f3d3a', roughness: 0.9 });
@@ -197,7 +273,6 @@ try {
       scene.add(seg);
       roadCount++;
 
-      // Añadir casas a los lados de calles urbanas (sin pasarse de cantidad)
       if (isUrban && len > 14 && houseCount < 260) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
@@ -224,46 +299,9 @@ try {
     }
   }
 
-  const missionEl = document.getElementById('mission');
   if (missionEl) {
     missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${houseCount} casas) — WASD / Flechas`;
   }
-
-  const keys = {};
-  window.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = true));
-  window.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = false));
-
-  let speed = 0;
-  const speedEl = document.getElementById('speed');
-
-  function animate() {
-    requestAnimationFrame(animate);
-
-    const accel = keys['w'] || keys['arrowup'] ? 0.55 : keys['s'] || keys['arrowdown'] ? -0.35 : 0;
-    speed = THREE.MathUtils.clamp((speed + accel) * 0.96, -18, 42);
-
-    const turn = (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
-    if (Math.abs(speed) > 0.2) {
-      player.rotation.y += turn * 0.035 * Math.sign(speed);
-    }
-
-    player.position.x += Math.sin(player.rotation.y) * speed * 0.08;
-    player.position.z += Math.cos(player.rotation.y) * speed * 0.08;
-
-    const camOffset = new THREE.Vector3(0, 14, -24).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
-    camera.position.lerp(player.position.clone().add(camOffset), 0.1);
-    camera.lookAt(player.position.x, player.position.y + 2, player.position.z);
-
-    if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
-    renderer.render(scene, camera);
-  }
-  animate();
-
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
-} catch (err) {
-  showError(err);
 }
+
+init().catch(showError);
