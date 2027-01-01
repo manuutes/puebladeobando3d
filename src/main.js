@@ -279,8 +279,8 @@ function estimateBuildingHeight(props, seedIndex) {
 
 async function init() {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#e8b288');
-  scene.fog = new THREE.FogExp2('#e8b288', 0.0022);
+  scene.background = new THREE.Color('#87ceeb');
+  scene.fog = new THREE.FogExp2('#cfe8f7', 0.0014);
 
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 2200);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -289,11 +289,11 @@ async function init() {
   renderer.shadowMap.enabled = true;
   document.body.appendChild(renderer.domElement);
 
-  const hemi = new THREE.HemisphereLight('#fff2dc', '#8c6d53', 0.95);
+  const hemi = new THREE.HemisphereLight('#ffffff', '#9c8669', 1.15);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight('#ffbe73', 1.6);
-  sun.position.set(180, 140, -110);
+  const sun = new THREE.DirectionalLight('#fff5db', 1.8);
+  sun.position.set(180, 220, -110);
   sun.castShadow = true;
   scene.add(sun);
 
@@ -343,7 +343,7 @@ async function init() {
   streetBadge.textContent = 'Buscando calle...';
 
   const roadSegments = [];
-  const colliders = []; // { x, z, halfW, halfD, angle, radius }
+  const colliders = [];
   const PLAYER_RADIUS = 2.1;
 
   let lastStreetText = '';
@@ -358,11 +358,9 @@ async function init() {
       const dx = px - c.x;
       const dz = pz - c.z;
 
-      // Filtro rápido por radio envolvente
       const sumR = c.radius + PLAYER_RADIUS;
       if (dx * dx + dz * dz > sumR * sumR) continue;
 
-      // Pasar posición del coche a espacio local del edificio
       const cos = Math.cos(-c.angle);
       const sin = Math.sin(-c.angle);
       const lx = dx * cos - dz * sin;
@@ -371,9 +369,9 @@ async function init() {
       const clampedX = Math.max(-c.halfW, Math.min(c.halfW, lx));
       const clampedZ = Math.max(-c.halfD, Math.min(c.halfD, lz));
 
-      let diffX = lx - clampedX;
-      let diffZ = lz - clampedZ;
-      let distSq = diffX * diffX + diffZ * diffZ;
+      const diffX = lx - clampedX;
+      const diffZ = lz - clampedZ;
+      const distSq = diffX * diffX + diffZ * diffZ;
 
       if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
         let nxLocal = 0;
@@ -386,7 +384,6 @@ async function init() {
           nzLocal = diffZ / dist;
           overlap = PLAYER_RADIUS - dist;
         } else {
-          // Centro dentro de la caja: empujar por el eje más cercano
           const penX = c.halfW - Math.abs(lx);
           const penZ = c.halfD - Math.abs(lz);
           if (penX < penZ) {
@@ -398,7 +395,6 @@ async function init() {
           }
         }
 
-        // Volver normal a espacio mundial
         const cosW = Math.cos(c.angle);
         const sinW = Math.sin(c.angle);
         const nxWorld = nxLocal * cosW - nzLocal * sinW;
@@ -407,7 +403,6 @@ async function init() {
         player.position.x += nxWorld * overlap;
         player.position.z += nzWorld * overlap;
 
-        // Rebote suave y freno al chocar
         const fwdX = Math.sin(player.rotation.y);
         const fwdZ = Math.cos(player.rotation.y);
         const dot = fwdX * nxWorld + fwdZ * nzWorld;
@@ -557,7 +552,6 @@ async function init() {
     fallbackHouseCount++;
   }
 
-  // 1) Huellas reales de edificios del GeoJSON (Polygon / MultiPolygon)
   for (const f of features) {
     const g = f && f.geometry;
     const props = (f && f.properties) || {};
@@ -597,7 +591,7 @@ async function init() {
 
       coordsMeters.forEach(([x, z], idx) => {
         const lx = x - cx;
-        const ly = -(z - cz); // Shape Y hacia arriba -> al rotar -PI/2 en X coincide con -Z
+        const ly = -(z - cz);
         if (idx === 0) shape.moveTo(lx, ly);
         else shape.lineTo(lx, ly);
         if (lx < minX) minX = lx;
@@ -608,7 +602,7 @@ async function init() {
 
       const spanW = Math.max(2.5, maxX - minX);
       const spanD = Math.max(2.5, maxZ - minZ);
-      if (spanW > 140 || spanD > 140) continue; // evitar parcelas gigantes
+      if (spanW > 140 || spanD > 140) continue;
 
       const h = estimateBuildingHeight(props, realBuildingCount);
       const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
@@ -642,7 +636,6 @@ async function init() {
     if (realBuildingCount >= 1800) break;
   }
 
-  // 2) Calles y respaldo de casas procedurales si el GeoJSON no trae edificios reales
   const allowFallbackHouses = realBuildingCount < 15;
 
   for (const f of features) {
