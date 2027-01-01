@@ -36,6 +36,17 @@ function projectToMeters(lon, lat, refLon, refLat) {
   return [(lon - refLon) * metersPerDegLon, -(lat - refLat) * metersPerDegLat];
 }
 
+function collectRings(geometry, outRings) {
+  if (!geometry) return;
+  if (geometry.type === 'Polygon' && Array.isArray(geometry.coordinates)) {
+    if (geometry.coordinates[0]) outRings.push(geometry.coordinates[0]);
+  } else if (geometry.type === 'MultiPolygon' && Array.isArray(geometry.coordinates)) {
+    for (const poly of geometry.coordinates) {
+      if (poly && poly[0]) outRings.push(poly[0]);
+    }
+  }
+}
+
 function computeCenter(features) {
   let sumLon = 0;
   let sumLat = 0;
@@ -56,6 +67,16 @@ function computeCenter(features) {
           sumLon += lon;
           sumLat += lat;
           count++;
+        }
+      }
+    } else if (g.type === 'MultiPolygon') {
+      for (const poly of g.coordinates) {
+        for (const ring of poly) {
+          for (const [lon, lat] of ring) {
+            sumLon += lon;
+            sumLat += lat;
+            count++;
+          }
         }
       }
     }
@@ -244,6 +265,18 @@ function fallbackRoadLabel(highway) {
   }
 }
 
+function estimateBuildingHeight(props, seedIndex) {
+  if (props && props.height) {
+    const parsed = parseFloat(String(props.height).replace(',', '.'));
+    if (Number.isFinite(parsed) && parsed > 1.5 && parsed < 60) return parsed;
+  }
+  if (props && props['building:levels']) {
+    const levels = parseFloat(String(props['building:levels']).replace(',', '.'));
+    if (Number.isFinite(levels) && levels > 0 && levels < 20) return levels * 3.2;
+  }
+  return 4.2 + (seedIndex % 3) * 1.4;
+}
+
 async function init() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#e8b288');
@@ -310,8 +343,82 @@ async function init() {
   streetBadge.textContent = 'Buscando calle...';
 
   const roadSegments = [];
+  const colliders = []; // { x, z, halfW, halfD, angle, radius }
+  const PLAYER_RADIUS = 2.1;
+
   let lastStreetText = '';
   let frameCounter = 0;
+
+  function resolveBuildingCollisions() {
+    const px = player.position.x;
+    const pz = player.position.z;
+
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      const dx = px - c.x;
+      const dz = pz - c.z;
+
+      // Filtro rápido por radio envolvente
+      const sumR = c.radius + PLAYER_RADIUS;
+      if (dx * dx + dz * dz > sumR * sumR) continue;
+
+      // Pasar posición del coche a espacio local del edificio
+      const cos = Math.cos(-c.angle);
+      const sin = Math.sin(-c.angle);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+
+      const clampedX = Math.max(-c.halfW, Math.min(c.halfW, lx));
+      const clampedZ = Math.max(-c.halfD, Math.min(c.halfD, lz));
+
+      let diffX = lx - clampedX;
+      let diffZ = lz - clampedZ;
+      let distSq = diffX * diffX + diffZ * diffZ;
+
+      if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+        let nxLocal = 0;
+        let nzLocal = 0;
+        let overlap = 0;
+
+        if (distSq > 1e-6) {
+          const dist = Math.sqrt(distSq);
+          nxLocal = diffX / dist;
+          nzLocal = diffZ / dist;
+          overlap = PLAYER_RADIUS - dist;
+        } else {
+          // Centro dentro de la caja: empujar por el eje más cercano
+          const penX = c.halfW - Math.abs(lx);
+          const penZ = c.halfD - Math.abs(lz);
+          if (penX < penZ) {
+            nxLocal = lx >= 0 ? 1 : -1;
+            overlap = penX + PLAYER_RADIUS;
+          } else {
+            nzLocal = lz >= 0 ? 1 : -1;
+            overlap = penZ + PLAYER_RADIUS;
+          }
+        }
+
+        // Volver normal a espacio mundial
+        const cosW = Math.cos(c.angle);
+        const sinW = Math.sin(c.angle);
+        const nxWorld = nxLocal * cosW - nzLocal * sinW;
+        const nzWorld = nxLocal * sinW + nzLocal * cosW;
+
+        player.position.x += nxWorld * overlap;
+        player.position.z += nzWorld * overlap;
+
+        // Rebote suave y freno al chocar
+        const fwdX = Math.sin(player.rotation.y);
+        const fwdZ = Math.cos(player.rotation.y);
+        const dot = fwdX * nxWorld + fwdZ * nzWorld;
+        if (dot < 0) {
+          speed = -speed * 0.28;
+        } else {
+          speed *= 0.65;
+        }
+      }
+    }
+  }
 
   function updateCurrentStreet() {
     if (!roadSegments.length) return;
@@ -351,6 +458,8 @@ async function init() {
 
     player.position.x += Math.sin(player.rotation.y) * speed * 0.08;
     player.position.z += Math.cos(player.rotation.y) * speed * 0.08;
+
+    resolveBuildingCollisions();
 
     const camOffset = new THREE.Vector3(0, 14, -24).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
     camera.position.lerp(player.position.clone().add(camOffset), 0.1);
@@ -399,7 +508,142 @@ async function init() {
 
   const placedHouses = [];
   let roadCount = 0;
-  let houseCount = 0;
+  let realBuildingCount = 0;
+  let fallbackHouseCount = 0;
+
+  function registerCollider(x, z, w, d, angle) {
+    const halfW = w * 0.5;
+    const halfD = d * 0.5;
+    colliders.push({
+      x,
+      z,
+      halfW,
+      halfD,
+      angle,
+      radius: Math.hypot(halfW, halfD),
+    });
+  }
+
+  function canPlaceHouse(x, z, minDist) {
+    const minSq = minDist * minDist;
+    for (let i = 0; i < placedHouses.length; i++) {
+      const dx = x - placedHouses[i][0];
+      const dz = z - placedHouses[i][1];
+      if (dx * dx + dz * dz < minSq) return false;
+    }
+    return true;
+  }
+
+  function addProceduralHouse(x, z, angle, w, h, d) {
+    const house = new THREE.Group();
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+    wall.position.y = h / 2;
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    house.add(wall);
+
+    const roofH = 1.6 + Math.random() * 0.9;
+    const roof = new THREE.Mesh(roofGeo, roofMat);
+    roof.scale.set(w * 0.78, roofH, d * 0.78);
+    roof.position.y = h + roofH / 2 - 0.05;
+    roof.castShadow = true;
+    house.add(roof);
+
+    house.position.set(x, 0, z);
+    house.rotation.y = angle;
+    scene.add(house);
+    placedHouses.push([x, z]);
+    registerCollider(x, z, w, d, angle);
+    fallbackHouseCount++;
+  }
+
+  // 1) Huellas reales de edificios del GeoJSON (Polygon / MultiPolygon)
+  for (const f of features) {
+    const g = f && f.geometry;
+    const props = (f && f.properties) || {};
+    if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue;
+
+    const isBuilding = Boolean(props.building || props['building:part']);
+    if (!isBuilding) continue;
+
+    const rings = [];
+    collectRings(g, rings);
+
+    for (const ring of rings) {
+      if (!Array.isArray(ring) || ring.length < 3) continue;
+
+      const coordsMeters = [];
+      let sumX = 0;
+      let sumZ = 0;
+      let insideRadius = false;
+
+      for (const [lon, lat] of ring) {
+        const [x, z] = projectToMeters(lon, lat, refLon, refLat);
+        coordsMeters.push([x, z]);
+        sumX += x;
+        sumZ += z;
+        if (Math.hypot(x, z) <= MAX_RADIUS_METERS) insideRadius = true;
+      }
+      if (!insideRadius) continue;
+
+      const cx = sumX / coordsMeters.length;
+      const cz = sumZ / coordsMeters.length;
+
+      const shape = new THREE.Shape();
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+
+      coordsMeters.forEach(([x, z], idx) => {
+        const lx = x - cx;
+        const ly = -(z - cz); // Shape Y hacia arriba -> al rotar -PI/2 en X coincide con -Z
+        if (idx === 0) shape.moveTo(lx, ly);
+        else shape.lineTo(lx, ly);
+        if (lx < minX) minX = lx;
+        if (lx > maxX) maxX = lx;
+        if (ly < minZ) minZ = ly;
+        if (ly > maxZ) maxZ = ly;
+      });
+
+      const spanW = Math.max(2.5, maxX - minX);
+      const spanD = Math.max(2.5, maxZ - minZ);
+      if (spanW > 140 || spanD > 140) continue; // evitar parcelas gigantes
+
+      const h = estimateBuildingHeight(props, realBuildingCount);
+      const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: h,
+        bevelEnabled: false,
+      });
+      extrudeGeo.rotateX(-Math.PI / 2);
+
+      const buildingGroup = new THREE.Group();
+      const wallMesh = new THREE.Mesh(extrudeGeo, wallMat);
+      wallMesh.castShadow = true;
+      wallMesh.receiveShadow = true;
+      buildingGroup.add(wallMesh);
+
+      const roofH = Math.min(2.6, Math.max(1.1, Math.min(spanW, spanD) * 0.25));
+      const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+      roofMesh.scale.set(spanW * 0.62, roofH, spanD * 0.62);
+      roofMesh.position.y = h + roofH * 0.42;
+      roofMesh.castShadow = true;
+      buildingGroup.add(roofMesh);
+
+      buildingGroup.position.set(cx, 0, cz);
+      scene.add(buildingGroup);
+
+      placedHouses.push([cx, cz]);
+      registerCollider(cx, cz, spanW, spanD, 0);
+      realBuildingCount++;
+
+      if (realBuildingCount >= 1800) break;
+    }
+    if (realBuildingCount >= 1800) break;
+  }
+
+  // 2) Calles y respaldo de casas procedurales si el GeoJSON no trae edificios reales
+  const allowFallbackHouses = realBuildingCount < 15;
 
   for (const f of features) {
     const g = f && f.geometry;
@@ -445,7 +689,7 @@ async function init() {
         label,
       });
 
-      if (isUrban && len > 14 && houseCount < 260) {
+      if (allowFallbackHouses && isUrban && len > 14 && fallbackHouseCount < 260) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dirLen = Math.hypot(dx, dz) || 1;
@@ -461,50 +705,23 @@ async function init() {
           const hx = midX + nx * offset * side;
           const hz = midZ + nz * offset * side;
           if (Math.hypot(hx, hz) < 550 && canPlaceHouse(hx, hz, 12)) {
-            const w = 6 + ((houseCount * 3) % 4);
-            const d = 7 + ((houseCount * 5) % 5);
-            const h = 4.2 + ((houseCount * 2) % 3) * 1.4;
-            addHouse(hx, hz, angle, w, h, d);
+            const w = 6 + ((fallbackHouseCount * 3) % 4);
+            const d = 7 + ((fallbackHouseCount * 5) % 5);
+            const h = 4.2 + ((fallbackHouseCount * 2) % 3) * 1.4;
+            addProceduralHouse(hx, hz, angle, w, h, d);
           }
         }
       }
     }
   }
 
-  function canPlaceHouse(x, z, minDist) {
-    const minSq = minDist * minDist;
-    for (let i = 0; i < placedHouses.length; i++) {
-      const dx = x - placedHouses[i][0];
-      const dz = z - placedHouses[i][1];
-      if (dx * dx + dz * dz < minSq) return false;
-    }
-    return true;
-  }
-
-  function addHouse(x, z, angle, w, h, d) {
-    const house = new THREE.Group();
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-    wall.position.y = h / 2;
-    wall.castShadow = true;
-    wall.receiveShadow = true;
-    house.add(wall);
-
-    const roofH = 1.6 + Math.random() * 0.9;
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.scale.set(w * 0.78, roofH, d * 0.78);
-    roof.position.y = h + roofH / 2 - 0.05;
-    roof.castShadow = true;
-    house.add(roof);
-
-    house.position.set(x, 0, z);
-    house.rotation.y = angle;
-    scene.add(house);
-    placedHouses.push([x, z]);
-    houseCount++;
-  }
-
+  const totalBuildings = realBuildingCount + fallbackHouseCount;
   if (missionEl) {
-    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${houseCount} casas) — WASD / Flechas`;
+    const modeText = realBuildingCount > 0 ? `${realBuildingCount} edificios OSM` : `${fallbackHouseCount} casas`;
+    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${modeText}) — WASD / Flechas`;
+  }
+  if (totalBuildings === 0) {
+    streetBadge.textContent = 'Buscando calle...';
   }
   updateCurrentStreet();
 }
