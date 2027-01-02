@@ -422,7 +422,7 @@ function addWarningSign(scene, sampleHeight, { x, z, yaw, label = 'PENDIENTE' })
   scene.add(group);
 }
 
-function setupTouchControls(keys) {
+function setupTouchControls(keys, touchState) {
   const style = document.createElement('style');
   style.textContent = `
     .touch-controls {
@@ -443,22 +443,63 @@ function setupTouchControls(keys) {
         display: flex;
       }
     }
-    .touch-group {
-      display: flex;
-      gap: 14px;
+    .wheel-pad {
+      position: relative;
+      width: 128px;
+      height: 128px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      background: rgba(24, 22, 20, 0.58);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
       pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wheel-rim {
+      width: 94px;
+      height: 94px;
+      border-radius: 50%;
+      border: 9px solid rgba(235, 228, 216, 0.82);
+      position: relative;
+      transition: transform 0.08s ease-out;
+      box-shadow: inset 0 0 0 2px rgba(20, 18, 16, 0.45);
+    }
+    .wheel-spoke-h {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      right: 0;
+      height: 8px;
+      margin-top: -4px;
+      background: rgba(235, 228, 216, 0.82);
+    }
+    .wheel-spoke-v {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 18px;
+      height: 44px;
+      margin-left: -9px;
+      border-radius: 6px;
+      background: rgba(235, 228, 216, 0.82);
     }
     .touch-group.pedals {
+      display: flex;
       flex-direction: column-reverse;
+      gap: 12px;
+      pointer-events: auto;
     }
     .touch-btn {
-      width: 64px;
-      height: 64px;
-      border-radius: 50%;
-      border: 2px solid rgba(255, 255, 255, 0.45);
-      background: rgba(20, 18, 16, 0.55);
-      color: #fff;
-      font-size: 24px;
+      width: 68px;
+      height: 68px;
+      border-radius: 18px;
+      border: 2px solid rgba(255, 255, 255, 0.42);
+      background: rgba(34, 31, 28, 0.68);
+      color: #f6efe4;
+      font-size: 22px;
       font-weight: bold;
       display: flex;
       align-items: center;
@@ -469,20 +510,18 @@ function setupTouchControls(keys) {
       -webkit-tap-highlight-color: transparent;
     }
     .touch-btn.active {
-      background: rgba(255, 190, 115, 0.85);
-      color: #1f1610;
+      background: rgba(236, 184, 112, 0.9);
+      color: #1c1610;
       border-color: #fff;
-      transform: scale(0.94);
+      transform: scale(0.95);
     }
     .touch-btn.gas {
-      width: 72px;
-      height: 72px;
-      background: rgba(43, 122, 61, 0.7);
+      height: 76px;
+      background: rgba(68, 63, 56, 0.78);
     }
     .touch-btn.brake {
-      width: 60px;
-      height: 60px;
-      background: rgba(155, 44, 44, 0.7);
+      height: 58px;
+      background: rgba(52, 48, 44, 0.78);
     }
   `;
   document.head.appendChild(style);
@@ -490,9 +529,11 @@ function setupTouchControls(keys) {
   const container = document.createElement('div');
   container.className = 'touch-controls';
   container.innerHTML = `
-    <div class="touch-group">
-      <button class="touch-btn" data-key="arrowleft" aria-label="Izquierda">◀</button>
-      <button class="touch-btn" data-key="arrowright" aria-label="Derecha">▶</button>
+    <div class="wheel-pad" id="steer-wheel" aria-label="Volante">
+      <div class="wheel-rim" id="steer-wheel-rim">
+        <div class="wheel-spoke-h"></div>
+        <div class="wheel-spoke-v"></div>
+      </div>
     </div>
     <div class="touch-group pedals">
       <button class="touch-btn brake" data-key="arrowdown" aria-label="Frenar">▼</button>
@@ -500,6 +541,45 @@ function setupTouchControls(keys) {
     </div>
   `;
   document.body.appendChild(container);
+
+  const wheel = document.getElementById('steer-wheel');
+  const wheelRim = document.getElementById('steer-wheel-rim');
+  let activePointerId = null;
+
+  const updateWheelFromClientX = (clientX) => {
+    const rect = wheel.getBoundingClientRect();
+    const centerX = rect.left + rect.width * 0.5;
+    const maxRadius = rect.width * 0.42;
+    const norm = THREE.MathUtils.clamp((clientX - centerX) / maxRadius, -1, 1);
+    touchState.steer = -norm;
+    wheelRim.style.transition = 'none';
+    wheelRim.style.transform = `rotate(${norm * 68}deg)`;
+  };
+
+  const resetWheel = () => {
+    activePointerId = null;
+    touchState.steer = 0;
+    wheelRim.style.transition = 'transform 0.14s ease-out';
+    wheelRim.style.transform = 'rotate(0deg)';
+  };
+
+  wheel.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    activePointerId = e.pointerId;
+    wheel.setPointerCapture(e.pointerId);
+    updateWheelFromClientX(e.clientX);
+  });
+  wheel.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    updateWheelFromClientX(e.clientX);
+  });
+  wheel.addEventListener('pointerup', (e) => {
+    if (e.pointerId === activePointerId) resetWheel();
+  });
+  wheel.addEventListener('pointercancel', (e) => {
+    if (e.pointerId === activePointerId) resetWheel();
+  });
 
   container.querySelectorAll('.touch-btn').forEach((btn) => {
     const key = btn.getAttribute('data-key');
@@ -701,10 +781,11 @@ async function init() {
   scene.add(player);
 
   const keys = {};
+  const touchState = { steer: 0 };
   window.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = true));
   window.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = false));
 
-  setupTouchControls(keys);
+  setupTouchControls(keys, touchState);
 
   let speed = 0;
   const speedEl = document.getElementById('speed');
@@ -714,8 +795,9 @@ async function init() {
 
   const roadSegments = [];
   const colliders = [];
+  const treeColliders = [];
   const sierraGordaCandidates = [];
-  const PLAYER_RADIUS = 2.1 * CAR_SCALE;
+  const PLAYER_RADIUS = 2.15 * CAR_SCALE;
 
   let lastStreetText = '';
   let frameCounter = 0;
@@ -760,10 +842,10 @@ async function init() {
           const penZ = c.halfD - Math.abs(lz);
           if (penX < penZ) {
             nxLocal = lx >= 0 ? 1 : -1;
-            overlap = penX + PLAYER_RADIUS;
+            overlap = penX + PLAYER_RADIUS * 0.5;
           } else {
             nzLocal = lz >= 0 ? 1 : -1;
-            overlap = penZ + PLAYER_RADIUS;
+            overlap = penZ + PLAYER_RADIUS * 0.5;
           }
         }
 
@@ -772,17 +854,34 @@ async function init() {
         const nxWorld = nxLocal * cosW - nzLocal * sinW;
         const nzWorld = nxLocal * sinW + nzLocal * cosW;
 
-        player.position.x += nxWorld * overlap;
-        player.position.z += nzWorld * overlap;
+        player.position.x += nxWorld * (overlap + 0.08);
+        player.position.z += nzWorld * (overlap + 0.08);
 
         const fwdX = Math.sin(player.rotation.y);
         const fwdZ = Math.cos(player.rotation.y);
         const dot = fwdX * nxWorld + fwdZ * nzWorld;
-        if (dot < 0) {
-          speed = -speed * 0.28;
+        if (dot < -0.15) {
+          speed = -speed * 0.22;
         } else {
-          speed *= 0.65;
+          speed *= 0.72;
         }
+      }
+    }
+
+    for (let i = 0; i < treeColliders.length; i++) {
+      const t = treeColliders[i];
+      const dx = player.position.x - t.x;
+      const dz = player.position.z - t.z;
+      const minDist = t.radius + PLAYER_RADIUS * 0.65;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 1e-6) {
+        const dist = Math.sqrt(distSq);
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const push = minDist - dist + 0.05;
+        player.position.x += nx * push;
+        player.position.z += nz * push;
+        speed *= 0.55;
       }
     }
   }
@@ -818,9 +917,10 @@ async function init() {
     const accel = keys['w'] || keys['arrowup'] ? 0.55 : keys['s'] || keys['arrowdown'] ? -0.35 : 0;
     speed = THREE.MathUtils.clamp((speed + accel) * 0.96, -18, 42);
 
-    const turn = (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
+    const keyTurn = (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
+    const turn = Math.abs(touchState.steer) > 0.04 ? touchState.steer : keyTurn;
     if (Math.abs(speed) > 0.2) {
-      player.rotation.y += turn * 0.035 * Math.sign(speed);
+      player.rotation.y += turn * 0.038 * Math.sign(speed);
     }
 
     player.position.x += Math.sin(player.rotation.y) * speed * 0.08 * MAP_SCALE;
@@ -833,20 +933,20 @@ async function init() {
 
     const fwdX = Math.sin(player.rotation.y);
     const fwdZ = Math.cos(player.rotation.y);
-    const camOffset = new THREE.Vector3(-fwdX * 26, 14, -fwdZ * 26);
+    const camOffset = new THREE.Vector3(-fwdX * 13.5 * CAR_SCALE, 6.2 * CAR_SCALE, -fwdZ * 13.5 * CAR_SCALE);
     const desiredCam = player.position.clone().add(camOffset);
-    desiredCam.y = Math.max(desiredCam.y, sampleHeight(desiredCam.x, desiredCam.z) + 5.0);
+    desiredCam.y = Math.max(desiredCam.y, sampleHeight(desiredCam.x, desiredCam.z) + 2.6 * CAR_SCALE);
 
     if (!cameraInitialized) {
       camera.position.copy(desiredCam);
       cameraInitialized = true;
     } else {
-      camera.position.lerp(desiredCam, 0.14);
+      camera.position.lerp(desiredCam, 0.16);
     }
     camera.lookAt(
-      player.position.x + fwdX * 8,
-      player.position.y + 2.2,
-      player.position.z + fwdZ * 8
+      player.position.x + fwdX * 5.5 * CAR_SCALE,
+      player.position.y + 1.6 * CAR_SCALE,
+      player.position.z + fwdZ * 5.5 * CAR_SCALE
     );
 
     if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
@@ -1103,12 +1203,12 @@ async function init() {
       registerCollider(cx, cz, spanW, spanD, 0);
       realBuildingCount++;
 
-      if (realBuildingCount >= 1800) break;
+      if (realBuildingCount >= 3200) break;
     }
-    if (realBuildingCount >= 1800) break;
+    if (realBuildingCount >= 3200) break;
   }
 
-  const allowFallbackHouses = realBuildingCount < 15;
+  const allowFallbackHouses = realBuildingCount < 120;
 
   for (const f of features) {
     const g = f && f.geometry;
@@ -1184,7 +1284,7 @@ async function init() {
         sierraGordaCandidates.push({ x: midX, z: midZ, yaw, ref: rawRef });
       }
 
-      if (allowFallbackHouses && isUrban && totalLen > 14 * MAP_SCALE && fallbackHouseCount < 260) {
+      if (allowFallbackHouses && isUrban && totalLen > 8 * MAP_SCALE && fallbackHouseCount < 700) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dirLen = Math.hypot(dx, dz) || 1;
@@ -1192,12 +1292,12 @@ async function init() {
         const nz = dx / dirLen;
         const angle = Math.atan2(dx, dz);
 
-        const offset = width / 2 + 7.5 * MAP_SCALE;
+        const offset = width / 2 + 6.5 * MAP_SCALE;
 
         for (const side of [-1, 1]) {
           const hx = midX + nx * offset * side;
           const hz = midZ + nz * offset * side;
-          if (Math.hypot(hx, hz) < 550 * MAP_SCALE && canPlaceHouse(hx, hz, 12 * MAP_SCALE)) {
+          if (Math.hypot(hx, hz) < 850 * MAP_SCALE && canPlaceHouse(hx, hz, 8.5 * MAP_SCALE)) {
             const w = (6 + ((fallbackHouseCount * 3) % 4)) * MAP_SCALE;
             const d = (7 + ((fallbackHouseCount * 5) % 5)) * MAP_SCALE;
             const h = (4.2 + ((fallbackHouseCount * 2) % 3) * 1.4) * MAP_SCALE;
@@ -1206,6 +1306,92 @@ async function init() {
         }
       }
     }
+  }
+
+  // Árboles con texturas PBR (corteza + follaje) y colisión
+  const barkPbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 1,
+    repeatY: 3,
+    baseRgb: [96, 70, 48],
+    variation: 24,
+    grainScale: 2,
+    seed: 53,
+    roughnessMin: 0.85,
+    roughnessMax: 0.99,
+  });
+  const foliagePbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 2,
+    repeatY: 2,
+    baseRgb: [68, 108, 54],
+    variation: 28,
+    grainScale: 2,
+    seed: 67,
+    roughnessMin: 0.72,
+    roughnessMax: 0.94,
+  });
+  const trunkMat = new THREE.MeshStandardMaterial({
+    map: barkPbr.map,
+    bumpMap: barkPbr.bumpMap,
+    bumpScale: 0.25,
+    roughnessMap: barkPbr.roughnessMap,
+    roughness: 1.0,
+  });
+  const foliageMat = new THREE.MeshStandardMaterial({
+    map: foliagePbr.map,
+    bumpMap: foliagePbr.bumpMap,
+    bumpScale: 0.35,
+    roughnessMap: foliagePbr.roughnessMap,
+    roughness: 1.0,
+  });
+  const trunkGeo = new THREE.CylinderGeometry(0.45 * MAP_SCALE, 0.7 * MAP_SCALE, 4.5 * MAP_SCALE, 8);
+  const crownGeo = new THREE.DodecahedronGeometry(3.1 * MAP_SCALE, 1);
+
+  let treeCount = 0;
+  for (let i = 0; i < 420 && treeCount < 240; i++) {
+    const angle = seededNoise(i, 1, 71) * Math.PI * 2;
+    const dist = (180 + seededNoise(i, 2, 73) * 820) * MAP_SCALE;
+    const tx = Math.cos(angle) * dist;
+    const tz = Math.sin(angle) * dist;
+
+    if (!canPlaceHouse(tx, tz, 11 * MAP_SCALE)) continue;
+
+    let nearRoad = false;
+    for (let r = 0; r < roadSegments.length; r += 3) {
+      const seg = roadSegments[r];
+      const dSq = distToSegmentSq(tx, tz, seg.ax, seg.az, seg.bx, seg.bz);
+      const clearR = seg.width * 0.5 + 5.5 * MAP_SCALE;
+      if (dSq < clearR * clearR) {
+        nearRoad = true;
+        break;
+      }
+    }
+    if (nearRoad) continue;
+
+    const ty = sampleHeight(tx, tz);
+    const scaleVar = 0.8 + seededNoise(i, 3, 79) * 0.65;
+    const tree = new THREE.Group();
+
+    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+    trunk.position.y = 2.25 * MAP_SCALE;
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    tree.add(trunk);
+
+    const crown = new THREE.Mesh(crownGeo, foliageMat);
+    crown.position.y = 5.6 * MAP_SCALE;
+    crown.castShadow = true;
+    crown.receiveShadow = true;
+    tree.add(crown);
+
+    tree.scale.setScalar(scaleVar);
+    tree.position.set(tx, ty - 0.3, tz);
+    scene.add(tree);
+
+    treeColliders.push({ x: tx, z: tz, radius: 1.05 * MAP_SCALE * scaleVar });
+    placedHouses.push([tx, tz]);
+    treeCount++;
   }
 
   // Carteles realistas en la carretera aislada de Sierra Gorda
@@ -1250,7 +1436,7 @@ async function init() {
   const totalBuildings = realBuildingCount + fallbackHouseCount;
   if (missionEl) {
     const modeText = realBuildingCount > 0 ? `${realBuildingCount} edificios OSM` : `${fallbackHouseCount} casas`;
-    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${modeText}) — WASD / Flechas`;
+    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${modeText}, ${treeCount} árboles) — WASD / Flechas`;
   }
   if (totalBuildings === 0) {
     streetBadge.textContent = 'Buscando calle...';
