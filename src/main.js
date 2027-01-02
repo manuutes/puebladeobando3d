@@ -11,12 +11,12 @@ function showError(err) {
 
 const MAX_RADIUS_METERS = 1100;
 const TERRAIN_SIZE = 3200;
-const TERRAIN_SEGMENTS = 180;
+const TERRAIN_SEGMENTS = 260;
 
 // Referencia de cotas de QGIS escalada para conducción 3D
 const ELEVATION_MIN_M = 286.38;
 const ELEVATION_MAX_M = 560.4;
-const HEIGHT_EXAGGERATION = 0.42;
+const HEIGHT_EXAGGERATION = 0.18;
 const MAX_TERRAIN_HEIGHT = (ELEVATION_MAX_M - ELEVATION_MIN_M) * HEIGHT_EXAGGERATION;
 
 // Ajusta estos desfases en metros si el casco urbano queda corrido respecto al PNG
@@ -790,19 +790,29 @@ async function init() {
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
-      const len = a.distanceTo(b);
-      if (len < 0.2) continue;
+      const totalLen = a.distanceTo(b);
+      if (totalLen < 0.2) continue;
 
-      const midX = (a.x + b.x) / 2;
-      const midZ = (a.z + b.z) / 2;
-      const midY = (a.y + b.y) / 2 + segHeight * 0.25;
+      const steps = Math.max(1, Math.ceil(totalLen / 14));
+      for (let s = 0; s < steps; s++) {
+        const t0 = s / steps;
+        const t1 = (s + 1) / steps;
+        const p0x = THREE.MathUtils.lerp(a.x, b.x, t0);
+        const p0z = THREE.MathUtils.lerp(a.z, b.z, t0);
+        const p1x = THREE.MathUtils.lerp(a.x, b.x, t1);
+        const p1z = THREE.MathUtils.lerp(a.z, b.z, t1);
 
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, segHeight, len + 0.45), mat);
-      seg.position.set(midX, midY, midZ);
-      seg.lookAt(b.x, b.y + segHeight * 0.25, b.z);
-      seg.receiveShadow = true;
-      scene.add(seg);
-      roadCount++;
+        const y0 = sampleHeight(p0x, p0z) + 0.14;
+        const y1 = sampleHeight(p1x, p1z) + 0.14;
+        const segLen = Math.hypot(p1x - p0x, p1z - p0z);
+
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(width, segHeight, segLen + 0.6), mat);
+        seg.position.set((p0x + p1x) / 2, (y0 + y1) / 2, (p0z + p1z) / 2);
+        seg.lookAt(p1x, y1, p1z);
+        seg.receiveShadow = true;
+        scene.add(seg);
+        roadCount++;
+      }
 
       roadSegments.push({
         ax: a.x,
@@ -813,7 +823,7 @@ async function init() {
         label,
       });
 
-      if (allowFallbackHouses && isUrban && len > 14 && fallbackHouseCount < 260) {
+      if (allowFallbackHouses && isUrban && totalLen > 14 && fallbackHouseCount < 260) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dirLen = Math.hypot(dx, dz) || 1;
@@ -821,6 +831,8 @@ async function init() {
         const nz = dx / dirLen;
         const angle = Math.atan2(dx, dz);
 
+        const midX = (a.x + b.x) / 2;
+        const midZ = (a.z + b.z) / 2;
         const offset = width / 2 + 7.5;
 
         for (const side of [-1, 1]) {
