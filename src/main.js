@@ -9,14 +9,17 @@ function showError(err) {
   document.body.appendChild(box);
 }
 
-const MAX_RADIUS_METERS = 1100;
-const TERRAIN_SIZE = 3200;
+// Factor de escala para que el coche no quede diminuto frente a rotondas y vías
+const WORLD_SCALE = 1.65;
+
+const MAX_RADIUS_METERS = 1100 * WORLD_SCALE;
+const TERRAIN_SIZE = 3200 * WORLD_SCALE;
 const TERRAIN_SEGMENTS = 260;
 
 // Referencia de cotas de QGIS escalada para conducción 3D
 const ELEVATION_MIN_M = 286.38;
 const ELEVATION_MAX_M = 560.4;
-const HEIGHT_EXAGGERATION = 0.18;
+const HEIGHT_EXAGGERATION = 0.18 * WORLD_SCALE;
 const MAX_TERRAIN_HEIGHT = (ELEVATION_MAX_M - ELEVATION_MIN_M) * HEIGHT_EXAGGERATION;
 
 // Ajusta estos desfases en metros si el casco urbano queda corrido respecto al PNG
@@ -120,28 +123,38 @@ function createPbrTextureSet({
 }
 
 function roadWidthFromType(highway) {
+  let base = 3.0;
   switch (highway) {
     case 'motorway':
     case 'trunk':
     case 'primary':
-      return 9.5;
+      base = 9.5;
+      break;
     case 'secondary':
     case 'tertiary':
-      return 7.5;
+      base = 7.5;
+      break;
     case 'unclassified':
     case 'residential':
-      return 5.8;
+      base = 5.8;
+      break;
     case 'service':
-      return 4.2;
+      base = 4.2;
+      break;
     default:
-      return 3.0;
+      base = 3.0;
+      break;
   }
+  return base * WORLD_SCALE;
 }
 
 function projectToMeters(lon, lat, refLon, refLat) {
   const metersPerDegLat = 111320;
   const metersPerDegLon = 111320 * Math.cos((refLat * Math.PI) / 180);
-  return [(lon - refLon) * metersPerDegLon, -(lat - refLat) * metersPerDegLat];
+  return [
+    (lon - refLon) * metersPerDegLon * WORLD_SCALE,
+    -(lat - refLat) * metersPerDegLat * WORLD_SCALE,
+  ];
 }
 
 function collectRings(geometry, outRings) {
@@ -374,7 +387,8 @@ function addDirectionSign(scene, sampleHeight, { x, z, yaw, title, subtitle, bg 
   board.castShadow = true;
   group.add(board);
 
-  group.position.set(x, groundY - 0.1, z);
+  group.scale.setScalar(WORLD_SCALE);
+  group.position.set(x, groundY - 0.1 * WORLD_SCALE, z);
   group.rotation.y = yaw;
   scene.add(group);
 }
@@ -401,7 +415,8 @@ function addWarningSign(scene, sampleHeight, { x, z, yaw, label = 'PENDIENTE' })
   plate.position.set(0, 2.75, 0.11);
   group.add(plate);
 
-  group.position.set(x, groundY - 0.1, z);
+  group.scale.setScalar(WORLD_SCALE);
+  group.position.set(x, groundY - 0.1 * WORLD_SCALE, z);
   group.rotation.y = yaw;
   scene.add(group);
 }
@@ -559,23 +574,23 @@ function fallbackRoadLabel(highway) {
 }
 
 function estimateBuildingHeight(props, seedIndex) {
+  let h = 4.2 + (seedIndex % 3) * 1.4;
   if (props && props.height) {
     const parsed = parseFloat(String(props.height).replace(',', '.'));
-    if (Number.isFinite(parsed) && parsed > 1.5 && parsed < 60) return parsed;
-  }
-  if (props && props['building:levels']) {
+    if (Number.isFinite(parsed) && parsed > 1.5 && parsed < 60) h = parsed;
+  } else if (props && props['building:levels']) {
     const levels = parseFloat(String(props['building:levels']).replace(',', '.'));
-    if (Number.isFinite(levels) && levels > 0 && levels < 20) return levels * 3.2;
+    if (Number.isFinite(levels) && levels > 0 && levels < 20) h = levels * 3.2;
   }
-  return 4.2 + (seedIndex % 3) * 1.4;
+  return h * WORLD_SCALE;
 }
 
 async function init() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#87ceeb');
-  scene.fog = new THREE.FogExp2('#cfe8f7', 0.0014);
+  scene.fog = new THREE.FogExp2('#cfe8f7', 0.0014 / WORLD_SCALE);
 
-  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 2200);
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 2200 * WORLD_SCALE);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -588,7 +603,7 @@ async function init() {
   scene.add(hemi);
 
   const sun = new THREE.DirectionalLight('#fff5db', 1.8);
-  sun.position.set(180, 220, -110);
+  sun.position.set(180 * WORLD_SCALE, 220 * WORLD_SCALE, -110 * WORLD_SCALE);
   sun.castShadow = true;
   scene.add(sun);
 
@@ -680,6 +695,7 @@ async function init() {
     wheel.castShadow = true;
     player.add(wheel);
   });
+  player.scale.setScalar(WORLD_SCALE);
   player.position.y = sampleHeight(0, 0);
   scene.add(player);
 
@@ -698,7 +714,7 @@ async function init() {
   const roadSegments = [];
   const colliders = [];
   const sierraGordaCandidates = [];
-  const PLAYER_RADIUS = 2.1;
+  const PLAYER_RADIUS = 2.1 * WORLD_SCALE;
 
   let lastStreetText = '';
   let frameCounter = 0;
@@ -781,7 +797,7 @@ async function init() {
     for (let i = 0; i < roadSegments.length; i++) {
       const seg = roadSegments[i];
       const dSq = distToSegmentSq(px, pz, seg.ax, seg.az, seg.bx, seg.bz);
-      const maxReach = seg.width * 0.5 + 14;
+      const maxReach = seg.width * 0.5 + 14 * WORLD_SCALE;
       if (dSq <= maxReach * maxReach && dSq < bestDistSq) {
         bestDistSq = dSq;
         bestLabel = seg.label;
@@ -806,8 +822,8 @@ async function init() {
       player.rotation.y += turn * 0.035 * Math.sign(speed);
     }
 
-    player.position.x += Math.sin(player.rotation.y) * speed * 0.08;
-    player.position.z += Math.cos(player.rotation.y) * speed * 0.08;
+    player.position.x += Math.sin(player.rotation.y) * speed * 0.08 * WORLD_SCALE;
+    player.position.z += Math.cos(player.rotation.y) * speed * 0.08 * WORLD_SCALE;
 
     resolveBuildingCollisions();
 
@@ -816,9 +832,9 @@ async function init() {
 
     const fwdX = Math.sin(player.rotation.y);
     const fwdZ = Math.cos(player.rotation.y);
-    const camOffset = new THREE.Vector3(-fwdX * 24, 14, -fwdZ * 24);
+    const camOffset = new THREE.Vector3(-fwdX * 24 * WORLD_SCALE, 14 * WORLD_SCALE, -fwdZ * 24 * WORLD_SCALE);
     const desiredCam = player.position.clone().add(camOffset);
-    desiredCam.y = Math.max(desiredCam.y, sampleHeight(desiredCam.x, desiredCam.z) + 4.5);
+    desiredCam.y = Math.max(desiredCam.y, sampleHeight(desiredCam.x, desiredCam.z) + 4.5 * WORLD_SCALE);
 
     if (!cameraInitialized) {
       camera.position.copy(desiredCam);
@@ -827,9 +843,9 @@ async function init() {
       camera.position.lerp(desiredCam, 0.14);
     }
     camera.lookAt(
-      player.position.x + fwdX * 6,
-      player.position.y + 2.2,
-      player.position.z + fwdZ * 6
+      player.position.x + fwdX * 6 * WORLD_SCALE,
+      player.position.y + 2.2 * WORLD_SCALE,
+      player.position.z + fwdZ * 6 * WORLD_SCALE
     );
 
     if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
@@ -991,14 +1007,14 @@ async function init() {
     wall.receiveShadow = true;
     house.add(wall);
 
-    const roofH = 1.6 + Math.random() * 0.9;
+    const roofH = (1.6 + Math.random() * 0.9) * WORLD_SCALE;
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.scale.set(w * 0.78, roofH, d * 0.78);
     roof.position.y = h + roofH / 2 - 0.05;
     roof.castShadow = true;
     house.add(roof);
 
-    house.position.set(x, groundY - 0.4, z);
+    house.position.set(x, groundY - 0.4 * WORLD_SCALE, z);
     house.rotation.y = angle;
     scene.add(house);
     placedHouses.push([x, z]);
@@ -1055,9 +1071,9 @@ async function init() {
         if (ly > maxZ) maxZ = ly;
       });
 
-      const spanW = Math.max(2.5, maxX - minX);
-      const spanD = Math.max(2.5, maxZ - minZ);
-      if (spanW > 140 || spanD > 140) continue;
+      const spanW = Math.max(2.5 * WORLD_SCALE, maxX - minX);
+      const spanD = Math.max(2.5 * WORLD_SCALE, maxZ - minZ);
+      if (spanW > 140 * WORLD_SCALE || spanD > 140 * WORLD_SCALE) continue;
 
       const h = estimateBuildingHeight(props, realBuildingCount);
       const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
@@ -1072,14 +1088,14 @@ async function init() {
       wallMesh.receiveShadow = true;
       buildingGroup.add(wallMesh);
 
-      const roofH = Math.min(2.6, Math.max(1.1, Math.min(spanW, spanD) * 0.25));
+      const roofH = Math.min(2.6 * WORLD_SCALE, Math.max(1.1 * WORLD_SCALE, Math.min(spanW, spanD) * 0.25));
       const roofMesh = new THREE.Mesh(roofGeo, roofMat);
       roofMesh.scale.set(spanW * 0.62, roofH, spanD * 0.62);
       roofMesh.position.y = h + roofH * 0.42;
       roofMesh.castShadow = true;
       buildingGroup.add(roofMesh);
 
-      buildingGroup.position.set(cx, groundY - 0.6, cz);
+      buildingGroup.position.set(cx, groundY - 0.6 * WORLD_SCALE, cz);
       scene.add(buildingGroup);
 
       placedHouses.push([cx, cz]);
@@ -1102,7 +1118,7 @@ async function init() {
     for (const [lon, lat] of g.coordinates) {
       const [x, z] = projectToMeters(lon, lat, refLon, refLat);
       if (Math.hypot(x, z) <= MAX_RADIUS_METERS) {
-        pts.push(new THREE.Vector3(x, sampleHeight(x, z) + 0.16, z));
+        pts.push(new THREE.Vector3(x, sampleHeight(x, z) + 0.16 * WORLD_SCALE, z));
       }
     }
     if (pts.length < 2) continue;
@@ -1112,8 +1128,8 @@ async function init() {
     const label = rawName || fallbackRoadLabel(props.highway);
 
     const isRoundabout = props.junction === 'roundabout';
-    const width = roadWidthFromType(props.highway) + (isRoundabout ? 1.5 : 0);
-    const segHeight = isRoundabout ? 0.55 : 0.32;
+    const width = roadWidthFromType(props.highway) + (isRoundabout ? 1.5 * WORLD_SCALE : 0);
+    const segHeight = (isRoundabout ? 0.55 : 0.32) * WORLD_SCALE;
     const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
     const isUrban = ['residential', 'unclassified', 'tertiary', 'secondary'].includes(props.highway);
     const mat = isTrack ? trackMat : roadMat;
@@ -1124,9 +1140,9 @@ async function init() {
       const a = pts[i];
       const b = pts[i + 1];
       const totalLen = a.distanceTo(b);
-      if (totalLen < 0.2) continue;
+      if (totalLen < 0.2 * WORLD_SCALE) continue;
 
-      const steps = Math.max(1, Math.ceil(totalLen / 14));
+      const steps = Math.max(1, Math.ceil(totalLen / (14 * WORLD_SCALE)));
       for (let s = 0; s < steps; s++) {
         const t0 = s / steps;
         const t1 = (s + 1) / steps;
@@ -1135,11 +1151,11 @@ async function init() {
         const p1x = THREE.MathUtils.lerp(a.x, b.x, t1);
         const p1z = THREE.MathUtils.lerp(a.z, b.z, t1);
 
-        const y0 = sampleHeight(p0x, p0z) + 0.14;
-        const y1 = sampleHeight(p1x, p1z) + 0.14;
+        const y0 = sampleHeight(p0x, p0z) + 0.14 * WORLD_SCALE;
+        const y1 = sampleHeight(p1x, p1z) + 0.14 * WORLD_SCALE;
         const segLen = Math.hypot(p1x - p0x, p1z - p0z);
 
-        const seg = new THREE.Mesh(new THREE.BoxGeometry(width, segHeight, segLen + 0.6), mat);
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(width, segHeight, segLen + 0.6 * WORLD_SCALE), mat);
         seg.position.set((p0x + p1x) / 2, (y0 + y1) / 2, (p0z + p1z) / 2);
         seg.lookAt(p1x, y1, p1z);
         seg.receiveShadow = true;
@@ -1161,13 +1177,13 @@ async function init() {
       const distFromCenter = Math.hypot(midX, midZ);
       const yaw = Math.atan2(b.x - a.x, b.z - a.z);
 
-      if (matchesSierraGorda && totalLen > 12) {
+      if (matchesSierraGorda && totalLen > 12 * WORLD_SCALE) {
         sierraGordaCandidates.push({ x: midX, z: midZ, yaw, ref: rawRef });
-      } else if (!isUrban && distFromCenter > 450 && totalLen > 25) {
+      } else if (!isUrban && distFromCenter > 450 * WORLD_SCALE && totalLen > 25 * WORLD_SCALE) {
         sierraGordaCandidates.push({ x: midX, z: midZ, yaw, ref: rawRef });
       }
 
-      if (allowFallbackHouses && isUrban && totalLen > 14 && fallbackHouseCount < 260) {
+      if (allowFallbackHouses && isUrban && totalLen > 14 * WORLD_SCALE && fallbackHouseCount < 260) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dirLen = Math.hypot(dx, dz) || 1;
@@ -1175,15 +1191,15 @@ async function init() {
         const nz = dx / dirLen;
         const angle = Math.atan2(dx, dz);
 
-        const offset = width / 2 + 7.5;
+        const offset = width / 2 + 7.5 * WORLD_SCALE;
 
         for (const side of [-1, 1]) {
           const hx = midX + nx * offset * side;
           const hz = midZ + nz * offset * side;
-          if (Math.hypot(hx, hz) < 550 && canPlaceHouse(hx, hz, 12)) {
-            const w = 6 + ((fallbackHouseCount * 3) % 4);
-            const d = 7 + ((fallbackHouseCount * 5) % 5);
-            const h = 4.2 + ((fallbackHouseCount * 2) % 3) * 1.4;
+          if (Math.hypot(hx, hz) < 550 * WORLD_SCALE && canPlaceHouse(hx, hz, 12 * WORLD_SCALE)) {
+            const w = (6 + ((fallbackHouseCount * 3) % 4)) * WORLD_SCALE;
+            const d = (7 + ((fallbackHouseCount * 5) % 5)) * WORLD_SCALE;
+            const h = (4.2 + ((fallbackHouseCount * 2) % 3) * 1.4) * WORLD_SCALE;
             addProceduralHouse(hx, hz, angle, w, h, d);
           }
         }
@@ -1195,8 +1211,8 @@ async function init() {
   const chosenSigns = sierraGordaCandidates.slice(0, 4);
   chosenSigns.forEach((spot, idx) => {
     const side = idx % 2 === 0 ? 1 : -1;
-    const perpX = Math.cos(spot.yaw) * 4.5 * side;
-    const perpZ = -Math.sin(spot.yaw) * 4.5 * side;
+    const perpX = Math.cos(spot.yaw) * 4.5 * WORLD_SCALE * side;
+    const perpZ = -Math.sin(spot.yaw) * 4.5 * WORLD_SCALE * side;
     const sx = spot.x + perpX;
     const sz = spot.z + perpZ;
 
