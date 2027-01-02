@@ -14,7 +14,7 @@ const MAP_SCALE = 2.0;
 const CAR_SCALE = 1.0;
 
 // Física real (metros reales, sin multiplicar por MAP_SCALE)
-const MAX_SPEED_MPS = 26.5; // ~95 km/h tope real (más contenido que antes)
+const MAX_SPEED_MPS = 26.5; // ~95 km/h tope real
 const MAX_REVERSE_MPS = 8.5; // ~30 km/h marcha atrás
 const ACCEL_MPS2 = 11.5;
 const BRAKE_MPS2 = 20.0;
@@ -138,7 +138,6 @@ function createDeerEmblemTexture() {
 
   ctx.clearRect(0, 0, 256, 256);
 
-  // Escudo discreto sin marca comercial
   ctx.fillStyle = 'rgba(20, 24, 22, 0.72)';
   ctx.beginPath();
   ctx.arc(128, 128, 108, 0, Math.PI * 2);
@@ -147,14 +146,12 @@ function createDeerEmblemTexture() {
   ctx.strokeStyle = '#e8dcc2';
   ctx.stroke();
 
-  // Silueta estilizada de ciervo extremeño
   ctx.strokeStyle = '#f4ead5';
   ctx.fillStyle = '#f4ead5';
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Cabeza y cuello
   ctx.beginPath();
   ctx.moveTo(116, 206);
   ctx.lineTo(124, 140);
@@ -166,7 +163,6 @@ function createDeerEmblemTexture() {
   ctx.closePath();
   ctx.fill();
 
-  // Cuernas izquierda y derecha
   const drawAntler = (dir) => {
     ctx.beginPath();
     ctx.moveTo(128, 112);
@@ -215,7 +211,6 @@ function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
     roughness: 0.3,
   });
 
-  // Chasis inferior esculpido
   const lowerShape = new THREE.Shape();
   lowerShape.moveTo(-2.15, 0.35);
   lowerShape.lineTo(2.15, 0.35);
@@ -240,13 +235,11 @@ function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
   lowerBody.receiveShadow = true;
   car.add(lowerBody);
 
-  // Cabina / techo
   const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.72, 2.05), bodyMat);
   cabin.position.set(0, 1.56, -0.18);
   cabin.castShadow = true;
   car.add(cabin);
 
-  // Cristales laterales y parabrisas
   const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.52, 1.72), glassMat);
   sideGlass.position.set(0, 1.56, -0.18);
   car.add(sideGlass);
@@ -261,7 +254,6 @@ function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
   rearWindshield.rotation.x = -0.45;
   car.add(rearWindshield);
 
-  // Parachoques y parrilla neutra
   const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.34, 0.32), trimMat);
   frontBumper.position.set(0, 0.56, 2.12);
   frontBumper.castShadow = true;
@@ -276,7 +268,6 @@ function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
   grille.position.set(0, 0.96, 2.14);
   car.add(grille);
 
-  // Emblema de ciervo (marca extremeña propia) en capó y frontal
   const deerTex = createDeerEmblemTexture();
   const deerMat = new THREE.MeshStandardMaterial({
     map: deerTex,
@@ -293,7 +284,6 @@ function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
   frontBadge.position.set(0, 0.96, 2.21);
   car.add(frontBadge);
 
-  // Faros delanteros y pilotos traseros
   [-0.78, 0.78].forEach((hx) => {
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.12), headLightMat);
     lamp.position.set(hx, 0.96, 2.13);
@@ -304,7 +294,6 @@ function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
     car.add(tail);
   });
 
-  // Ruedas con pivotes de dirección en el eje delantero
   const wheelPivots = [];
   const wheelPositions = [
     [-1.08, 0.55, 1.32, true],
@@ -984,7 +973,27 @@ async function init() {
   let frameCounter = 0;
   let cameraInitialized = false;
 
+  function registerCollider(x, z, w, d, angle) {
+    const pad = 0.35 * CAR_SCALE;
+    const halfW = Math.max(0.5, w * 0.5 - pad);
+    const halfD = Math.max(0.5, d * 0.5 - pad);
+    colliders.push({
+      x,
+      z,
+      halfW,
+      halfD,
+      angle,
+      radius: Math.hypot(halfW, halfD),
+    });
+  }
+
   function resolveBuildingCollisions() {
+    let totalPushX = 0;
+    let totalPushZ = 0;
+    let hitNormalX = 0;
+    let hitNormalZ = 0;
+    let hadCollision = false;
+
     const px = player.position.x;
     const pz = player.position.z;
 
@@ -1023,10 +1032,10 @@ async function init() {
           const penZ = c.halfD - Math.abs(lz);
           if (penX < penZ) {
             nxLocal = lx >= 0 ? 1 : -1;
-            overlap = penX + PLAYER_RADIUS * 0.5;
+            overlap = penX + PLAYER_RADIUS * 0.4;
           } else {
             nzLocal = lz >= 0 ? 1 : -1;
-            overlap = penZ + PLAYER_RADIUS * 0.5;
+            overlap = penZ + PLAYER_RADIUS * 0.4;
           }
         }
 
@@ -1035,34 +1044,60 @@ async function init() {
         const nxWorld = nxLocal * cosW - nzLocal * sinW;
         const nzWorld = nxLocal * sinW + nzLocal * cosW;
 
-        player.position.x += nxWorld * (overlap + 0.08);
-        player.position.z += nzWorld * (overlap + 0.08);
-
-        const fwdX = Math.sin(player.rotation.y);
-        const fwdZ = Math.cos(player.rotation.y);
-        const dot = fwdX * nxWorld + fwdZ * nzWorld;
-        if (dot < -0.15) {
-          speedMps = -speedMps * 0.22;
-        } else {
-          speedMps *= 0.72;
-        }
+        const push = Math.min(overlap + 0.05, PLAYER_RADIUS * 0.85);
+        totalPushX += nxWorld * push;
+        totalPushZ += nzWorld * push;
+        hitNormalX += nxWorld;
+        hitNormalZ += nzWorld;
+        hadCollision = true;
       }
     }
 
     for (let i = 0; i < treeColliders.length; i++) {
       const t = treeColliders[i];
-      const dx = player.position.x - t.x;
-      const dz = player.position.z - t.z;
+      const dx = px - t.x;
+      const dz = pz - t.z;
       const minDist = t.radius + PLAYER_RADIUS * 0.65;
       const distSq = dx * dx + dz * dz;
       if (distSq < minDist * minDist && distSq > 1e-6) {
         const dist = Math.sqrt(distSq);
         const nx = dx / dist;
         const nz = dz / dist;
-        const push = minDist - dist + 0.05;
-        player.position.x += nx * push;
-        player.position.z += nz * push;
-        speedMps *= 0.55;
+        const push = Math.min(minDist - dist + 0.05, PLAYER_RADIUS * 0.75);
+        totalPushX += nx * push;
+        totalPushZ += nz * push;
+        hitNormalX += nx;
+        hitNormalZ += nz;
+        hadCollision = true;
+      }
+    }
+
+    if (hadCollision) {
+      const maxStepPush = PLAYER_RADIUS * 0.95;
+      const pushLen = Math.hypot(totalPushX, totalPushZ);
+      if (pushLen > maxStepPush) {
+        const scale = maxStepPush / pushLen;
+        totalPushX *= scale;
+        totalPushZ *= scale;
+      }
+
+      player.position.x += totalPushX;
+      player.position.z += totalPushZ;
+
+      const nLen = Math.hypot(hitNormalX, hitNormalZ) || 1;
+      const nx = hitNormalX / nLen;
+      const nz = hitNormalZ / nLen;
+
+      const fwdX = Math.sin(player.rotation.y);
+      const fwdZ = Math.cos(player.rotation.y);
+      const dot = fwdX * nx + fwdZ * nz;
+
+      if (dot < -0.25 && speedMps > 0.5) {
+        speedMps = -speedMps * 0.22;
+      } else if (dot > 0.25 && speedMps < -0.5) {
+        speedMps = -speedMps * 0.22;
+      } else {
+        speedMps *= 0.72;
       }
     }
   }
@@ -1113,7 +1148,6 @@ async function init() {
 
     speedMps = THREE.MathUtils.clamp(speedMps, -MAX_REVERSE_MPS, MAX_SPEED_MPS);
 
-    // Pilotos traseros más brillantes al frenar
     const isBraking = (brake && speedMps > 0.2) || (throttle && speedMps < -0.2);
     tailLightMat.emissiveIntensity = isBraking ? 2.2 : 0.35;
 
@@ -1125,7 +1159,6 @@ async function init() {
       player.rotation.y += turn * 2.15 * speedFactor * dir * dt;
     }
 
-    // Giro visual de ruedas delanteras y rotación por distancia real
     const steerAngle = turn * 0.42;
     const wheelDelta = (speedMps * dt) / 0.55;
     for (let i = 0; i < wheelPivots.length; i++) {
@@ -1292,9 +1325,26 @@ async function init() {
   let realBuildingCount = 0;
   let fallbackHouseCount = 0;
 
+  // Instancias procedurales para casas
+  const MAX_INSTANCED_HOUSES = 900;
+  const houseWallGeo = new THREE.BoxGeometry(1, 1, 1);
+  const houseRoofGeo = new THREE.ConeGeometry(0.78, 1, 4);
+  houseRoofGeo.rotateY(Math.PI / 4);
+
+  const houseWallsInst = new THREE.InstancedMesh(houseWallGeo, wallMat, MAX_INSTANCED_HOUSES);
+  const houseRoofsInst = new THREE.InstancedMesh(houseRoofGeo, roofMat, MAX_INSTANCED_HOUSES);
+  houseWallsInst.castShadow = true;
+  houseWallsInst.receiveShadow = true;
+  houseRoofsInst.castShadow = true;
+  houseRoofsInst.receiveShadow = true;
+
+  const dummy = new THREE.Object3D();
+  let instHouseIdx = 0;
+
   function registerCollider(x, z, w, d, angle) {
-    const halfW = w * 0.5;
-    const halfD = d * 0.5;
+    const pad = 0.35 * CAR_SCALE;
+    const halfW = Math.max(0.5, w * 0.5 - pad);
+    const halfD = Math.max(0.5, d * 0.5 - pad);
     colliders.push({
       x,
       z,
@@ -1315,27 +1365,26 @@ async function init() {
     return true;
   }
 
-  function addProceduralHouse(x, z, angle, w, h, d) {
+  function addInstancedHouse(x, z, angle, w, h, d) {
+    if (instHouseIdx >= MAX_INSTANCED_HOUSES) return;
     const groundY = sampleHeight(x, z);
-    const house = new THREE.Group();
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-    wall.position.y = h / 2;
-    wall.castShadow = true;
-    wall.receiveShadow = true;
-    house.add(wall);
 
-    const roofH = (1.6 + Math.random() * 0.9) * MAP_SCALE;
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.scale.set(w * 0.78, roofH, d * 0.78);
-    roof.position.y = h + roofH / 2 - 0.05;
-    roof.castShadow = true;
-    house.add(roof);
+    dummy.position.set(x, groundY + h * 0.5 - 0.4, z);
+    dummy.rotation.set(0, angle, 0);
+    dummy.scale.set(w, h, d);
+    dummy.updateMatrix();
+    houseWallsInst.setMatrixAt(instHouseIdx, dummy.matrix);
 
-    house.position.set(x, groundY - 0.4, z);
-    house.rotation.y = angle;
-    scene.add(house);
+    const roofH = (1.6 + seededNoise(x, z, 11) * 0.9) * MAP_SCALE;
+    dummy.position.set(x, groundY + h + roofH * 0.5 - 0.45, z);
+    dummy.rotation.set(0, angle, 0);
+    dummy.scale.set(w * 1.05, roofH, d * 1.05);
+    dummy.updateMatrix();
+    houseRoofsInst.setMatrixAt(instHouseIdx, dummy.matrix);
+
     placedHouses.push([x, z]);
     registerCollider(x, z, w, d, angle);
+    instHouseIdx++;
     fallbackHouseCount++;
   }
 
@@ -1500,7 +1549,7 @@ async function init() {
         sierraGordaCandidates.push({ x: midX, z: midZ, yaw, ref: rawRef });
       }
 
-      if (allowFallbackHouses && isUrban && totalLen > 8 * MAP_SCALE && fallbackHouseCount < 700) {
+      if (allowFallbackHouses && isUrban && totalLen > 8 * MAP_SCALE && fallbackHouseCount < MAX_INSTANCED_HOUSES) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dirLen = Math.hypot(dx, dz) || 1;
@@ -1508,7 +1557,8 @@ async function init() {
         const nz = dx / dirLen;
         const angle = Math.atan2(dx, dz);
 
-        const offset = width / 2 + 6.5 * MAP_SCALE;
+        const isValleGrande = /valle\s*grande/i.test(rawName);
+        const offset = width / 2 + (isValleGrande ? 9.0 : 6.5) * MAP_SCALE;
 
         for (const side of [-1, 1]) {
           const hx = midX + nx * offset * side;
@@ -1517,14 +1567,21 @@ async function init() {
             const w = (6 + ((fallbackHouseCount * 3) % 4)) * MAP_SCALE;
             const d = (7 + ((fallbackHouseCount * 5) % 5)) * MAP_SCALE;
             const h = (4.2 + ((fallbackHouseCount * 2) % 3) * 1.4) * MAP_SCALE;
-            addProceduralHouse(hx, hz, angle, w, h, d);
+            addInstancedHouse(hx, hz, angle, w, h, d);
           }
         }
       }
     }
   }
 
-  // Árboles con texturas PBR (corteza + follaje) y colisión
+  houseWallsInst.count = instHouseIdx;
+  houseRoofsInst.count = instHouseIdx;
+  houseWallsInst.instanceMatrix.needsUpdate = true;
+  houseRoofsInst.instanceMatrix.needsUpdate = true;
+  scene.add(houseWallsInst);
+  scene.add(houseRoofsInst);
+
+  // Árboles procedurales instanciados con texturas PBR y colisión
   const barkPbr = createPbrTextureSet({
     size: 128,
     repeatX: 1,
@@ -1564,10 +1621,18 @@ async function init() {
   const trunkGeo = new THREE.CylinderGeometry(0.45 * MAP_SCALE, 0.7 * MAP_SCALE, 4.5 * MAP_SCALE, 8);
   const crownGeo = new THREE.DodecahedronGeometry(3.1 * MAP_SCALE, 1);
 
-  let treeCount = 0;
-  for (let i = 0; i < 420 && treeCount < 240; i++) {
+  const MAX_TREES = 600;
+  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, MAX_TREES);
+  const crownInst = new THREE.InstancedMesh(crownGeo, foliageMat, MAX_TREES);
+  trunkInst.castShadow = true;
+  trunkInst.receiveShadow = true;
+  crownInst.castShadow = true;
+  crownInst.receiveShadow = true;
+
+  let treeIdx = 0;
+  for (let i = 0; i < 1200 && treeIdx < MAX_TREES; i++) {
     const angle = seededNoise(i, 1, 71) * Math.PI * 2;
-    const dist = (180 + seededNoise(i, 2, 73) * 820) * MAP_SCALE;
+    const dist = (140 + seededNoise(i, 2, 73) * 900) * MAP_SCALE;
     const tx = Math.cos(angle) * dist;
     const tz = Math.sin(angle) * dist;
 
@@ -1586,29 +1651,30 @@ async function init() {
     if (nearRoad) continue;
 
     const ty = sampleHeight(tx, tz);
-    const scaleVar = 0.8 + seededNoise(i, 3, 79) * 0.65;
-    const tree = new THREE.Group();
+    const scaleVar = 0.8 + seededNoise(i, 3, 79) * 0.7;
 
-    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-    trunk.position.y = 2.25 * MAP_SCALE;
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
-    tree.add(trunk);
+    dummy.position.set(tx, ty + 2.25 * MAP_SCALE * scaleVar - 0.3, tz);
+    dummy.rotation.set(0, seededNoise(i, 4, 83) * Math.PI * 2, 0);
+    dummy.scale.setScalar(scaleVar);
+    dummy.updateMatrix();
+    trunkInst.setMatrixAt(treeIdx, dummy.matrix);
 
-    const crown = new THREE.Mesh(crownGeo, foliageMat);
-    crown.position.y = 5.6 * MAP_SCALE;
-    crown.castShadow = true;
-    crown.receiveShadow = true;
-    tree.add(crown);
-
-    tree.scale.setScalar(scaleVar);
-    tree.position.set(tx, ty - 0.3, tz);
-    scene.add(tree);
+    dummy.position.set(tx, ty + 5.6 * MAP_SCALE * scaleVar - 0.3, tz);
+    dummy.scale.set(scaleVar, scaleVar * (0.9 + seededNoise(i, 5, 89) * 0.25), scaleVar);
+    dummy.updateMatrix();
+    crownInst.setMatrixAt(treeIdx, dummy.matrix);
 
     treeColliders.push({ x: tx, z: tz, radius: 1.05 * MAP_SCALE * scaleVar });
     placedHouses.push([tx, tz]);
-    treeCount++;
+    treeIdx++;
   }
+
+  trunkInst.count = treeIdx;
+  crownInst.count = treeIdx;
+  trunkInst.instanceMatrix.needsUpdate = true;
+  crownInst.instanceMatrix.needsUpdate = true;
+  scene.add(trunkInst);
+  scene.add(crownInst);
 
   // Carteles realistas en la carretera aislada de Sierra Gorda
   const chosenSigns = sierraGordaCandidates.slice(0, 4);
@@ -1652,7 +1718,7 @@ async function init() {
   const totalBuildings = realBuildingCount + fallbackHouseCount;
   if (missionEl) {
     const modeText = realBuildingCount > 0 ? `${realBuildingCount} edificios OSM` : `${fallbackHouseCount} casas`;
-    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${modeText}, ${treeCount} árboles) — WASD / Flechas`;
+    missionEl.textContent = `Puebla de Obando (${roadCount} tramos, ${modeText}, ${treeIdx} árboles) — WASD / Flechas`;
   }
   if (totalBuildings === 0) {
     streetBadge.textContent = 'Buscando calle...';
