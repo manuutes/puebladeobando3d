@@ -13,7 +13,7 @@ const MAX_RADIUS_METERS = 1100;
 const TERRAIN_SIZE = 3200;
 const TERRAIN_SEGMENTS = 180;
 
-// Referencia de cotas de QGIS (286,38 m a 560,40 m) escalada para conducción 3D
+// Referencia de cotas de QGIS escalada para conducción 3D
 const ELEVATION_MIN_M = 286.38;
 const ELEVATION_MAX_M = 560.4;
 const HEIGHT_EXAGGERATION = 0.42;
@@ -137,9 +137,16 @@ async function loadHeightmapSampler() {
     try {
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
+        const timer = setTimeout(() => reject(new Error(`Timeout cargando ${url}`)), 3000);
         el.crossOrigin = 'anonymous';
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error(`No se pudo cargar ${url}`));
+        el.onload = () => {
+          clearTimeout(timer);
+          resolve(el);
+        };
+        el.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error(`No se pudo cargar ${url}`));
+        };
         el.src = `${url}?v=${Date.now()}`;
       });
 
@@ -153,14 +160,27 @@ async function loadHeightmapSampler() {
       return function sampleHeight(worldX, worldZ) {
         const u = (worldX + HEIGHTMAP_OFFSET_X) / TERRAIN_SIZE + 0.5;
         const v = (worldZ + HEIGHTMAP_OFFSET_Z) / TERRAIN_SIZE + 0.5;
-        const clampedU = Math.max(0, Math.min(0.999999, u));
-        const clampedV = Math.max(0, Math.min(0.999999, v));
+        const fx = Math.max(0, Math.min(img.width - 1.001, u * (img.width - 1)));
+        const fy = Math.max(0, Math.min(img.height - 1.001, v * (img.height - 1)));
 
-        const px = Math.floor(clampedU * img.width);
-        const py = Math.floor(clampedV * img.height);
-        const idx = (py * img.width + px) * 4;
-        const lum = (data[idx] + data[idx + 1] + data[idx + 2]) / (3 * 255);
-        return lum * MAX_TERRAIN_HEIGHT;
+        const x0 = Math.floor(fx);
+        const y0 = Math.floor(fy);
+        const tx = fx - x0;
+        const ty = fy - y0;
+
+        const readLum = (x, y) => {
+          const idx = (y * img.width + x) * 4;
+          return (data[idx] + data[idx + 1] + data[idx + 2]) / (3 * 255);
+        };
+
+        const h00 = readLum(x0, y0);
+        const h10 = readLum(x0 + 1, y0);
+        const h01 = readLum(x0, y0 + 1);
+        const h11 = readLum(x0 + 1, y0 + 1);
+
+        const h0 = h00 + (h10 - h00) * tx;
+        const h1 = h01 + (h11 - h01) * tx;
+        return (h0 + (h1 - h0) * ty) * MAX_TERRAIN_HEIGHT;
       };
     } catch {
       // Prueba la siguiente ruta candidata
@@ -175,7 +195,6 @@ function applyHeightmapToGround(groundMesh, sampleHeight) {
   for (let i = 0; i < pos.count; i++) {
     const localX = pos.getX(i);
     const localY = pos.getY(i);
-    // Tras rotateX(-PI / 2), localX -> worldX y -localY -> worldZ
     const worldX = localX;
     const worldZ = -localY;
     pos.setZ(i, sampleHeight(worldX, worldZ));
@@ -423,6 +442,7 @@ async function init() {
 
   let lastStreetText = '';
   let frameCounter = 0;
+  let cameraInitialized = false;
 
   function resolveBuildingCollisions() {
     const px = player.position.x;
@@ -528,15 +548,29 @@ async function init() {
 
     player.position.x += Math.sin(player.rotation.y) * speed * 0.08;
     player.position.z += Math.cos(player.rotation.y) * speed * 0.08;
-    player.position.y = sampleHeight(player.position.x, player.position.z);
 
     resolveBuildingCollisions();
 
-    const camOffset = new THREE.Vector3(0, 14, -24).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
+    const targetY = sampleHeight(player.position.x, player.position.z);
+    player.position.y = THREE.MathUtils.lerp(player.position.y, targetY, 0.28);
+
+    const fwdX = Math.sin(player.rotation.y);
+    const fwdZ = Math.cos(player.rotation.y);
+    const camOffset = new THREE.Vector3(-fwdX * 24, 14, -fwdZ * 24);
     const desiredCam = player.position.clone().add(camOffset);
-    desiredCam.y = Math.max(desiredCam.y, sampleHeight(desiredCam.x, desiredCam.z) + 3.5);
-    camera.position.lerp(desiredCam, 0.1);
-    camera.lookAt(player.position.x, player.position.y + 2, player.position.z);
+    desiredCam.y = Math.max(desiredCam.y, sampleHeight(desiredCam.x, desiredCam.z) + 4.5);
+
+    if (!cameraInitialized) {
+      camera.position.copy(desiredCam);
+      cameraInitialized = true;
+    } else {
+      camera.position.lerp(desiredCam, 0.14);
+    }
+    camera.lookAt(
+      player.position.x + fwdX * 6,
+      player.position.y + 2.2,
+      player.position.z + fwdZ * 6
+    );
 
     if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
 
@@ -570,8 +604,20 @@ async function init() {
   const features = Array.isArray(geoData.features) ? geoData.features : [];
   const [refLon, refLat] = computeCenter(features);
 
-  const roadMat = new THREE.MeshStandardMaterial({ color: '#3f3d3a', roughness: 0.9 });
-  const trackMat = new THREE.MeshStandardMaterial({ color: '#8f7d63', roughness: 0.95 });
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: '#3f3d3a',
+    roughness: 0.9,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const trackMat = new THREE.MeshStandardMaterial({
+    color: '#8f7d63',
+    roughness: 0.95,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
 
   const wallMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.88 });
   const roofMat = new THREE.MeshStandardMaterial({ color: '#b85d3b', roughness: 0.85 });
@@ -726,7 +772,7 @@ async function init() {
     for (const [lon, lat] of g.coordinates) {
       const [x, z] = projectToMeters(lon, lat, refLon, refLat);
       if (Math.hypot(x, z) <= MAX_RADIUS_METERS) {
-        pts.push(new THREE.Vector3(x, sampleHeight(x, z) + 0.14, z));
+        pts.push(new THREE.Vector3(x, sampleHeight(x, z) + 0.16, z));
       }
     }
     if (pts.length < 2) continue;
@@ -734,7 +780,9 @@ async function init() {
     const rawName = typeof props.name === 'string' ? props.name.trim() : '';
     const label = rawName || fallbackRoadLabel(props.highway);
 
-    const width = roadWidthFromType(props.highway);
+    const isRoundabout = props.junction === 'roundabout';
+    const width = roadWidthFromType(props.highway) + (isRoundabout ? 1.5 : 0);
+    const segHeight = isRoundabout ? 0.55 : 0.32;
     const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
     const isUrban = ['residential', 'unclassified', 'tertiary', 'secondary'].includes(props.highway);
     const mat = isTrack ? trackMat : roadMat;
@@ -745,9 +793,13 @@ async function init() {
       const len = a.distanceTo(b);
       if (len < 0.2) continue;
 
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.24, len), mat);
-      seg.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-      seg.lookAt(b.x, b.y, b.z);
+      const midX = (a.x + b.x) / 2;
+      const midZ = (a.z + b.z) / 2;
+      const midY = (a.y + b.y) / 2 + segHeight * 0.25;
+
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, segHeight, len + 0.45), mat);
+      seg.position.set(midX, midY, midZ);
+      seg.lookAt(b.x, b.y + segHeight * 0.25, b.z);
       seg.receiveShadow = true;
       scene.add(seg);
       roadCount++;
@@ -769,8 +821,6 @@ async function init() {
         const nz = dx / dirLen;
         const angle = Math.atan2(dx, dz);
 
-        const midX = (a.x + b.x) / 2;
-        const midZ = (a.z + b.z) / 2;
         const offset = width / 2 + 7.5;
 
         for (const side of [-1, 1]) {
