@@ -13,6 +13,13 @@ function showError(err) {
 const MAP_SCALE = 2.0;
 const CAR_SCALE = 1.0;
 
+// Física real (metros reales, sin multiplicar por MAP_SCALE)
+const MAX_SPEED_MPS = 26.5; // ~95 km/h tope real (más contenido que antes)
+const MAX_REVERSE_MPS = 8.5; // ~30 km/h marcha atrás
+const ACCEL_MPS2 = 11.5;
+const BRAKE_MPS2 = 20.0;
+const DRAG_PER_SEC = 0.55;
+
 const MAX_RADIUS_METERS = 1100 * MAP_SCALE;
 const TERRAIN_SIZE = 3200 * MAP_SCALE;
 const TERRAIN_SEGMENTS = 260;
@@ -121,6 +128,202 @@ function createPbrTextureSet({
     bumpMap: configureTex(bumpCanvas, false),
     roughnessMap: configureTex(roughCanvas, false),
   };
+}
+
+function createDeerEmblemTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Escudo discreto sin marca comercial
+  ctx.fillStyle = 'rgba(20, 24, 22, 0.72)';
+  ctx.beginPath();
+  ctx.arc(128, 128, 108, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#e8dcc2';
+  ctx.stroke();
+
+  // Silueta estilizada de ciervo extremeño
+  ctx.strokeStyle = '#f4ead5';
+  ctx.fillStyle = '#f4ead5';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Cabeza y cuello
+  ctx.beginPath();
+  ctx.moveTo(116, 206);
+  ctx.lineTo(124, 140);
+  ctx.lineTo(106, 118);
+  ctx.lineTo(128, 108);
+  ctx.lineTo(148, 118);
+  ctx.lineTo(136, 142);
+  ctx.lineTo(142, 206);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cuernas izquierda y derecha
+  const drawAntler = (dir) => {
+    ctx.beginPath();
+    ctx.moveTo(128, 112);
+    ctx.quadraticCurveTo(128 + dir * 14, 86, 128 + dir * 32, 66);
+    ctx.moveTo(128 + dir * 16, 88);
+    ctx.lineTo(128 + dir * 4, 72);
+    ctx.moveTo(128 + dir * 24, 76);
+    ctx.lineTo(128 + dir * 44, 78);
+    ctx.moveTo(128 + dir * 30, 68);
+    ctx.lineTo(128 + dir * 26, 46);
+    ctx.stroke();
+  };
+  drawAntler(-1);
+  drawAntler(1);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildDeerCar(carPaintPbr, wheelMat, wheelGeo) {
+  const car = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    map: carPaintPbr.map,
+    roughnessMap: carPaintPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.45,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#1e2124', roughness: 0.65, metalness: 0.25 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#1b2630',
+    roughness: 0.12,
+    metalness: 0.85,
+  });
+  const headLightMat = new THREE.MeshStandardMaterial({
+    color: '#fff6d6',
+    emissive: '#ffe699',
+    emissiveIntensity: 0.85,
+    roughness: 0.2,
+  });
+  const tailLightMat = new THREE.MeshStandardMaterial({
+    color: '#7a1212',
+    emissive: '#550808',
+    emissiveIntensity: 0.35,
+    roughness: 0.3,
+  });
+
+  // Chasis inferior esculpido
+  const lowerShape = new THREE.Shape();
+  lowerShape.moveTo(-2.15, 0.35);
+  lowerShape.lineTo(2.15, 0.35);
+  lowerShape.lineTo(2.05, 1.05);
+  lowerShape.lineTo(1.25, 1.25);
+  lowerShape.lineTo(-1.55, 1.22);
+  lowerShape.lineTo(-2.15, 0.92);
+  lowerShape.closePath();
+
+  const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, {
+    depth: 1.96,
+    bevelEnabled: true,
+    bevelThickness: 0.08,
+    bevelSize: 0.06,
+    bevelSegments: 2,
+  });
+  lowerGeo.rotateY(Math.PI / 2);
+  lowerGeo.translate(-0.98, 0, 0);
+
+  const lowerBody = new THREE.Mesh(lowerGeo, bodyMat);
+  lowerBody.castShadow = true;
+  lowerBody.receiveShadow = true;
+  car.add(lowerBody);
+
+  // Cabina / techo
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.72, 2.05), bodyMat);
+  cabin.position.set(0, 1.56, -0.18);
+  cabin.castShadow = true;
+  car.add(cabin);
+
+  // Cristales laterales y parabrisas
+  const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.52, 1.72), glassMat);
+  sideGlass.position.set(0, 1.56, -0.18);
+  car.add(sideGlass);
+
+  const frontWindshield = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.56, 0.16), glassMat);
+  frontWindshield.position.set(0, 1.52, 0.86);
+  frontWindshield.rotation.x = 0.52;
+  car.add(frontWindshield);
+
+  const rearWindshield = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.52, 0.16), glassMat);
+  rearWindshield.position.set(0, 1.53, -1.24);
+  rearWindshield.rotation.x = -0.45;
+  car.add(rearWindshield);
+
+  // Parachoques y parrilla neutra
+  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.34, 0.32), trimMat);
+  frontBumper.position.set(0, 0.56, 2.12);
+  frontBumper.castShadow = true;
+  car.add(frontBumper);
+
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.36, 0.32), trimMat);
+  rearBumper.position.set(0, 0.58, -2.14);
+  rearBumper.castShadow = true;
+  car.add(rearBumper);
+
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.32, 0.12), trimMat);
+  grille.position.set(0, 0.96, 2.14);
+  car.add(grille);
+
+  // Emblema de ciervo (marca extremeña propia) en capó y frontal
+  const deerTex = createDeerEmblemTexture();
+  const deerMat = new THREE.MeshStandardMaterial({
+    map: deerTex,
+    transparent: true,
+    roughness: 0.35,
+    metalness: 0.4,
+  });
+  const hoodBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), deerMat);
+  hoodBadge.rotation.x = -Math.PI / 2 + 0.12;
+  hoodBadge.position.set(0, 1.29, 1.48);
+  car.add(hoodBadge);
+
+  const frontBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), deerMat);
+  frontBadge.position.set(0, 0.96, 2.21);
+  car.add(frontBadge);
+
+  // Faros delanteros y pilotos traseros
+  [-0.78, 0.78].forEach((hx) => {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.12), headLightMat);
+    lamp.position.set(hx, 0.96, 2.13);
+    car.add(lamp);
+
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.12), tailLightMat);
+    tail.position.set(hx, 0.98, -2.14);
+    car.add(tail);
+  });
+
+  // Ruedas con pivotes de dirección en el eje delantero
+  const wheelPivots = [];
+  const wheelPositions = [
+    [-1.08, 0.55, 1.32, true],
+    [1.08, 0.55, 1.32, true],
+    [-1.08, 0.55, -1.32, false],
+    [1.08, 0.55, -1.32, false],
+  ];
+
+  wheelPositions.forEach(([wx, wy, wz, isFront]) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(wx, wy, wz);
+    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+    wheel.castShadow = true;
+    pivot.add(wheel);
+    car.add(pivot);
+    wheelPivots.push({ pivot, wheel, isFront });
+  });
+
+  return { car, wheelPivots, tailLightMat };
 }
 
 function roadWidthFromType(highway) {
@@ -730,21 +933,7 @@ async function init() {
     roughnessMax: 0.45,
   });
 
-  const player = new THREE.Group();
-  const chassis = new THREE.Mesh(
-    new THREE.BoxGeometry(2.2, 1.3, 4.2),
-    new THREE.MeshStandardMaterial({
-      map: carPaintPbr.map,
-      roughnessMap: carPaintPbr.roughnessMap,
-      roughness: 1.0,
-      metalness: 0.35,
-    })
-  );
-  chassis.position.y = 1.2;
-  chassis.castShadow = true;
-  player.add(chassis);
-
-  const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.45, 14);
+  const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.45, 16);
   wheelGeo.rotateZ(Math.PI / 2);
   const wheelPbr = createPbrTextureSet({
     size: 64,
@@ -765,17 +954,8 @@ async function init() {
     roughness: 1.0,
     metalness: 0.05,
   });
-  [
-    [-1.2, 0.55, 1.3],
-    [1.2, 0.55, 1.3],
-    [-1.2, 0.55, -1.3],
-    [1.2, 0.55, -1.3],
-  ].forEach(([wx, wy, wz]) => {
-    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
-    wheel.position.set(wx, wy, wz);
-    wheel.castShadow = true;
-    player.add(wheel);
-  });
+
+  const { car: player, wheelPivots, tailLightMat } = buildDeerCar(carPaintPbr, wheelMat, wheelGeo);
   player.scale.setScalar(CAR_SCALE);
   player.position.y = sampleHeight(0, 0);
   scene.add(player);
@@ -787,7 +967,8 @@ async function init() {
 
   setupTouchControls(keys, touchState);
 
-  let speed = 0;
+  let speedMps = 0;
+  let lastTimeMs = performance.now();
   const speedEl = document.getElementById('speed');
   const missionEl = document.getElementById('mission');
   const streetBadge = getOrCreateStreetBadge(missionEl);
@@ -861,9 +1042,9 @@ async function init() {
         const fwdZ = Math.cos(player.rotation.y);
         const dot = fwdX * nxWorld + fwdZ * nzWorld;
         if (dot < -0.15) {
-          speed = -speed * 0.22;
+          speedMps = -speedMps * 0.22;
         } else {
-          speed *= 0.72;
+          speedMps *= 0.72;
         }
       }
     }
@@ -881,7 +1062,7 @@ async function init() {
         const push = minDist - dist + 0.05;
         player.position.x += nx * push;
         player.position.z += nz * push;
-        speed *= 0.55;
+        speedMps *= 0.55;
       }
     }
   }
@@ -911,20 +1092,52 @@ async function init() {
     }
   }
 
-  function animate() {
+  function animate(nowMs) {
     requestAnimationFrame(animate);
 
-    const accel = keys['w'] || keys['arrowup'] ? 0.55 : keys['s'] || keys['arrowdown'] ? -0.35 : 0;
-    speed = THREE.MathUtils.clamp((speed + accel) * 0.96, -18, 42);
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastTimeMs) / 1000));
+    lastTimeMs = nowMs;
+
+    const throttle = keys['w'] || keys['arrowup'];
+    const brake = keys['s'] || keys['arrowdown'];
+
+    if (throttle) {
+      speedMps += ACCEL_MPS2 * dt;
+    } else if (brake) {
+      speedMps -= (speedMps > 0.5 ? BRAKE_MPS2 : ACCEL_MPS2 * 0.75) * dt;
+    } else {
+      const damping = Math.exp(-DRAG_PER_SEC * dt);
+      speedMps *= damping;
+      if (Math.abs(speedMps) < 0.05) speedMps = 0;
+    }
+
+    speedMps = THREE.MathUtils.clamp(speedMps, -MAX_REVERSE_MPS, MAX_SPEED_MPS);
+
+    // Pilotos traseros más brillantes al frenar
+    const isBraking = (brake && speedMps > 0.2) || (throttle && speedMps < -0.2);
+    tailLightMat.emissiveIntensity = isBraking ? 2.2 : 0.35;
 
     const keyTurn = (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
     const turn = Math.abs(touchState.steer) > 0.04 ? touchState.steer : keyTurn;
-    if (Math.abs(speed) > 0.2) {
-      player.rotation.y += turn * 0.038 * Math.sign(speed);
+    const speedFactor = THREE.MathUtils.clamp(Math.abs(speedMps) / 5.5, 0.25, 1.0);
+    if (Math.abs(speedMps) > 0.15) {
+      const dir = speedMps >= 0 ? 1 : -1;
+      player.rotation.y += turn * 2.15 * speedFactor * dir * dt;
     }
 
-    player.position.x += Math.sin(player.rotation.y) * speed * 0.08 * MAP_SCALE;
-    player.position.z += Math.cos(player.rotation.y) * speed * 0.08 * MAP_SCALE;
+    // Giro visual de ruedas delanteras y rotación por distancia real
+    const steerAngle = turn * 0.42;
+    const wheelDelta = (speedMps * dt) / 0.55;
+    for (let i = 0; i < wheelPivots.length; i++) {
+      const wp = wheelPivots[i];
+      if (wp.isFront) {
+        wp.pivot.rotation.y = THREE.MathUtils.lerp(wp.pivot.rotation.y, steerAngle, 0.25);
+      }
+      wp.wheel.rotation.x += wheelDelta;
+    }
+
+    player.position.x += Math.sin(player.rotation.y) * speedMps * dt * MAP_SCALE;
+    player.position.z += Math.cos(player.rotation.y) * speedMps * dt * MAP_SCALE;
 
     resolveBuildingCollisions();
 
@@ -949,7 +1162,10 @@ async function init() {
       player.position.z + fwdZ * 5.5 * CAR_SCALE
     );
 
-    if (speedEl) speedEl.textContent = `${Math.round(Math.abs(speed) * 3.5)} km/h`;
+    if (speedEl) {
+      const kmh = Math.round(Math.abs(speedMps) * 3.6);
+      speedEl.textContent = `${kmh} km/h`;
+    }
 
     frameCounter++;
     if (frameCounter % 6 === 0) {
@@ -958,7 +1174,7 @@ async function init() {
 
     renderer.render(scene, camera);
   }
-  animate();
+  requestAnimationFrame(animate);
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
