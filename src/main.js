@@ -23,6 +23,102 @@ const MAX_TERRAIN_HEIGHT = (ELEVATION_MAX_M - ELEVATION_MIN_M) * HEIGHT_EXAGGERA
 const HEIGHTMAP_OFFSET_X = 0;
 const HEIGHTMAP_OFFSET_Z = 0;
 
+function seededNoise(x, y, seed = 1) {
+  const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function createPbrTextureSet({
+  size = 256,
+  repeatX = 1,
+  repeatY = 1,
+  baseRgb = [180, 160, 125],
+  variation = 28,
+  grainScale = 1,
+  seed = 1,
+  roughnessMin = 0.75,
+  roughnessMax = 0.98,
+  stripeEvery = 0,
+  stripeColor = 'rgba(235, 225, 195, 0.55)',
+}) {
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cCtx = colorCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d');
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d');
+
+  const cImg = cCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const gx = Math.floor(x / grainScale);
+      const gy = Math.floor(y / grainScale);
+      const coarse = seededNoise(gx, gy, seed);
+      const fine = seededNoise(x, y, seed + 19);
+      const h = coarse * 0.7 + fine * 0.3;
+
+      const delta = (h - 0.5) * 2 * variation;
+      const idx = (y * size + x) * 4;
+
+      cImg.data[idx] = Math.max(0, Math.min(255, baseRgb[0] + delta));
+      cImg.data[idx + 1] = Math.max(0, Math.min(255, baseRgb[1] + delta * 0.92));
+      cImg.data[idx + 2] = Math.max(0, Math.min(255, baseRgb[2] + delta * 0.85));
+      cImg.data[idx + 3] = 255;
+
+      const bumpVal = Math.max(0, Math.min(255, Math.round(h * 255)));
+      bImg.data[idx] = bumpVal;
+      bImg.data[idx + 1] = bumpVal;
+      bImg.data[idx + 2] = bumpVal;
+      bImg.data[idx + 3] = 255;
+
+      const roughNorm = roughnessMin + (1 - h) * (roughnessMax - roughnessMin);
+      const roughVal = Math.max(0, Math.min(255, Math.round(roughNorm * 255)));
+      rImg.data[idx] = roughVal;
+      rImg.data[idx + 1] = roughVal;
+      rImg.data[idx + 2] = roughVal;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+
+  cCtx.putImageData(cImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  if (stripeEvery > 0) {
+    cCtx.fillStyle = stripeColor;
+    for (let y = Math.floor(stripeEvery * 0.5); y < size; y += stripeEvery) {
+      cCtx.fillRect(size * 0.47, y, size * 0.06, stripeEvery * 0.42);
+    }
+  }
+
+  const configureTex = (canvas, isColor) => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = 4;
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  return {
+    map: configureTex(colorCanvas, true),
+    bumpMap: configureTex(bumpCanvas, false),
+    roughnessMap: configureTex(roughCanvas, false),
+  };
+}
+
 function roadWidthFromType(highway) {
   switch (highway) {
     case 'motorway':
@@ -265,14 +361,14 @@ function addDirectionSign(scene, sampleHeight, { x, z, yaw, title, subtitle, bg 
   const groundY = sampleHeight(x, z);
   const group = new THREE.Group();
 
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#7d858c', metalness: 0.6, roughness: 0.4 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#7d858c', metalness: 0.75, roughness: 0.35 });
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.1, 10), poleMat);
   pole.position.y = 2.05;
   pole.castShadow = true;
   group.add(pole);
 
   const boardTex = createRoadSignTexture({ title, subtitle, bg, arrow });
-  const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.55 });
+  const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.45, metalness: 0.12 });
   const board = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.28, 0.14), boardMat);
   board.position.set(0, 3.45, 0.12);
   board.castShadow = true;
@@ -287,7 +383,7 @@ function addWarningSign(scene, sampleHeight, { x, z, yaw, label = 'PENDIENTE' })
   const groundY = sampleHeight(x, z);
   const group = new THREE.Group();
 
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#7d858c', metalness: 0.6, roughness: 0.4 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#7d858c', metalness: 0.75, roughness: 0.35 });
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 10), poleMat);
   pole.position.y = 1.6;
   pole.castShadow = true;
@@ -297,7 +393,8 @@ function addWarningSign(scene, sampleHeight, { x, z, yaw, label = 'PENDIENTE' })
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     transparent: true,
-    roughness: 0.5,
+    roughness: 0.42,
+    metalness: 0.1,
     side: THREE.DoubleSide,
   });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 1.45), mat);
@@ -483,6 +580,8 @@ async function init() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
   document.body.appendChild(renderer.domElement);
 
   const hemi = new THREE.HemisphereLight('#ffffff', '#9c8669', 1.15);
@@ -493,9 +592,28 @@ async function init() {
   sun.castShadow = true;
   scene.add(sun);
 
+  const groundPbr = createPbrTextureSet({
+    size: 256,
+    repeatX: 48,
+    repeatY: 48,
+    baseRgb: [198, 174, 128],
+    variation: 26,
+    grainScale: 2,
+    seed: 3,
+    roughnessMin: 0.85,
+    roughnessMax: 0.99,
+  });
+
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS),
-    new THREE.MeshStandardMaterial({ color: '#c9b382', roughness: 0.95 })
+    new THREE.MeshStandardMaterial({
+      map: groundPbr.map,
+      bumpMap: groundPbr.bumpMap,
+      bumpScale: 1.4,
+      roughnessMap: groundPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.0,
+    })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -504,10 +622,27 @@ async function init() {
   const sampleHeight = await loadHeightmapSampler();
   applyHeightmapToGround(ground, sampleHeight);
 
+  const carPaintPbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 1,
+    repeatY: 1,
+    baseRgb: [46, 122, 64],
+    variation: 10,
+    grainScale: 1,
+    seed: 9,
+    roughnessMin: 0.25,
+    roughnessMax: 0.45,
+  });
+
   const player = new THREE.Group();
   const chassis = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 1.3, 4.2),
-    new THREE.MeshStandardMaterial({ color: '#2b7a3d', roughness: 0.6 })
+    new THREE.MeshStandardMaterial({
+      map: carPaintPbr.map,
+      roughnessMap: carPaintPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.35,
+    })
   );
   chassis.position.y = 1.2;
   chassis.castShadow = true;
@@ -515,7 +650,25 @@ async function init() {
 
   const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.45, 14);
   wheelGeo.rotateZ(Math.PI / 2);
-  const wheelMat = new THREE.MeshStandardMaterial({ color: '#222222', roughness: 0.9 });
+  const wheelPbr = createPbrTextureSet({
+    size: 64,
+    repeatX: 2,
+    repeatY: 1,
+    baseRgb: [36, 36, 36],
+    variation: 14,
+    grainScale: 1,
+    seed: 15,
+    roughnessMin: 0.82,
+    roughnessMax: 0.96,
+  });
+  const wheelMat = new THREE.MeshStandardMaterial({
+    map: wheelPbr.map,
+    bumpMap: wheelPbr.bumpMap,
+    bumpScale: 0.15,
+    roughnessMap: wheelPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.05,
+  });
   [
     [-1.2, 0.55, 1.3],
     [1.2, 0.55, 1.3],
@@ -711,23 +864,93 @@ async function init() {
   const features = Array.isArray(geoData.features) ? geoData.features : [];
   const [refLon, refLat] = computeCenter(features);
 
+  const asphaltPbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 1,
+    repeatY: 2,
+    baseRgb: [64, 62, 59],
+    variation: 18,
+    grainScale: 1,
+    seed: 21,
+    roughnessMin: 0.78,
+    roughnessMax: 0.96,
+    stripeEvery: 32,
+  });
+
+  const trackPbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 1,
+    repeatY: 2,
+    baseRgb: [145, 126, 98],
+    variation: 26,
+    grainScale: 2,
+    seed: 27,
+    roughnessMin: 0.88,
+    roughnessMax: 0.99,
+  });
+
   const roadMat = new THREE.MeshStandardMaterial({
-    color: '#3f3d3a',
-    roughness: 0.9,
+    map: asphaltPbr.map,
+    bumpMap: asphaltPbr.bumpMap,
+    bumpScale: 0.16,
+    roughnessMap: asphaltPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
   const trackMat = new THREE.MeshStandardMaterial({
-    color: '#8f7d63',
-    roughness: 0.95,
+    map: trackPbr.map,
+    bumpMap: trackPbr.bumpMap,
+    bumpScale: 0.25,
+    roughnessMap: trackPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
 
-  const wallMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.88 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#b85d3b', roughness: 0.85 });
+  const wallPbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 2,
+    repeatY: 1,
+    baseRgb: [242, 236, 224],
+    variation: 14,
+    grainScale: 2,
+    seed: 33,
+    roughnessMin: 0.82,
+    roughnessMax: 0.96,
+  });
+  const roofPbr = createPbrTextureSet({
+    size: 128,
+    repeatX: 2,
+    repeatY: 2,
+    baseRgb: [184, 93, 59],
+    variation: 22,
+    grainScale: 2,
+    seed: 41,
+    roughnessMin: 0.72,
+    roughnessMax: 0.92,
+  });
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: wallPbr.map,
+    bumpMap: wallPbr.bumpMap,
+    bumpScale: 0.12,
+    roughnessMap: wallPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.0,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    map: roofPbr.map,
+    bumpMap: roofPbr.bumpMap,
+    bumpScale: 0.2,
+    roughnessMap: roofPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.02,
+  });
   const roofGeo = new THREE.ConeGeometry(1, 1, 4);
   roofGeo.rotateY(Math.PI / 4);
 
