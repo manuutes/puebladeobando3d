@@ -203,6 +203,112 @@ function applyHeightmapToGround(groundMesh, sampleHeight) {
   groundMesh.geometry.computeVertexNormals();
 }
 
+function createRoadSignTexture({ title, subtitle, bg = '#0f4c81', arrow = '→' }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 46px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${arrow} ${title}`, 32, 74);
+
+  if (subtitle) {
+    ctx.fillStyle = '#e7f1ff';
+    ctx.font = '600 30px system-ui, -apple-system, sans-serif';
+    ctx.fillText(subtitle, 36, 138);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWarningSignTexture(label = 'CURVA') {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.clearRect(0, 0, 256, 256);
+
+  ctx.beginPath();
+  ctx.moveTo(128, 18);
+  ctx.lineTo(238, 226);
+  ctx.lineTo(18, 226);
+  ctx.closePath();
+  ctx.fillStyle = '#f6c927';
+  ctx.fill();
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = '#c81e1e';
+  ctx.stroke();
+
+  ctx.fillStyle = '#141414';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, 128, 182);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function addDirectionSign(scene, sampleHeight, { x, z, yaw, title, subtitle, bg = '#0f4c81', arrow = '→' }) {
+  const groundY = sampleHeight(x, z);
+  const group = new THREE.Group();
+
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#7d858c', metalness: 0.6, roughness: 0.4 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.1, 10), poleMat);
+  pole.position.y = 2.05;
+  pole.castShadow = true;
+  group.add(pole);
+
+  const boardTex = createRoadSignTexture({ title, subtitle, bg, arrow });
+  const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.55 });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.28, 0.14), boardMat);
+  board.position.set(0, 3.45, 0.12);
+  board.castShadow = true;
+  group.add(board);
+
+  group.position.set(x, groundY - 0.1, z);
+  group.rotation.y = yaw;
+  scene.add(group);
+}
+
+function addWarningSign(scene, sampleHeight, { x, z, yaw, label = 'PENDIENTE' }) {
+  const groundY = sampleHeight(x, z);
+  const group = new THREE.Group();
+
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#7d858c', metalness: 0.6, roughness: 0.4 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 10), poleMat);
+  pole.position.y = 1.6;
+  pole.castShadow = true;
+  group.add(pole);
+
+  const tex = createWarningSignTexture(label);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    transparent: true,
+    roughness: 0.5,
+    side: THREE.DoubleSide,
+  });
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 1.45), mat);
+  plate.position.set(0, 2.75, 0.11);
+  group.add(plate);
+
+  group.position.set(x, groundY - 0.1, z);
+  group.rotation.y = yaw;
+  scene.add(group);
+}
+
 function setupTouchControls(keys) {
   const style = document.createElement('style');
   style.textContent = `
@@ -438,6 +544,7 @@ async function init() {
 
   const roadSegments = [];
   const colliders = [];
+  const sierraGordaCandidates = [];
   const PLAYER_RADIUS = 2.1;
 
   let lastStreetText = '';
@@ -778,6 +885,7 @@ async function init() {
     if (pts.length < 2) continue;
 
     const rawName = typeof props.name === 'string' ? props.name.trim() : '';
+    const rawRef = typeof props.ref === 'string' ? props.ref.trim() : '';
     const label = rawName || fallbackRoadLabel(props.highway);
 
     const isRoundabout = props.junction === 'roundabout';
@@ -786,6 +894,8 @@ async function init() {
     const isTrack = props.highway === 'track' || props.highway === 'path' || props.highway === 'footway';
     const isUrban = ['residential', 'unclassified', 'tertiary', 'secondary'].includes(props.highway);
     const mat = isTrack ? trackMat : roadMat;
+
+    const matchesSierraGorda = /sierra\s*gorda/i.test(`${rawName} ${rawRef}`);
 
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
@@ -823,6 +933,17 @@ async function init() {
         label,
       });
 
+      const midX = (a.x + b.x) / 2;
+      const midZ = (a.z + b.z) / 2;
+      const distFromCenter = Math.hypot(midX, midZ);
+      const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+
+      if (matchesSierraGorda && totalLen > 12) {
+        sierraGordaCandidates.push({ x: midX, z: midZ, yaw, ref: rawRef });
+      } else if (!isUrban && distFromCenter > 450 && totalLen > 25) {
+        sierraGordaCandidates.push({ x: midX, z: midZ, yaw, ref: rawRef });
+      }
+
       if (allowFallbackHouses && isUrban && totalLen > 14 && fallbackHouseCount < 260) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
@@ -831,8 +952,6 @@ async function init() {
         const nz = dx / dirLen;
         const angle = Math.atan2(dx, dz);
 
-        const midX = (a.x + b.x) / 2;
-        const midZ = (a.z + b.z) / 2;
         const offset = width / 2 + 7.5;
 
         for (const side of [-1, 1]) {
@@ -848,6 +967,45 @@ async function init() {
       }
     }
   }
+
+  // Carteles realistas en la carretera aislada de Sierra Gorda
+  const chosenSigns = sierraGordaCandidates.slice(0, 4);
+  chosenSigns.forEach((spot, idx) => {
+    const side = idx % 2 === 0 ? 1 : -1;
+    const perpX = Math.cos(spot.yaw) * 4.5 * side;
+    const perpZ = -Math.sin(spot.yaw) * 4.5 * side;
+    const sx = spot.x + perpX;
+    const sz = spot.z + perpZ;
+
+    if (idx === 0) {
+      addDirectionSign(scene, sampleHeight, {
+        x: sx,
+        z: sz,
+        yaw: spot.yaw,
+        title: 'SIERRA GORDA',
+        subtitle: spot.ref ? `${spot.ref} · Tramo aislado` : 'Puebla de Obando · 2 km',
+        bg: '#1b5e20',
+        arrow: '→',
+      });
+    } else if (idx === 1) {
+      addWarningSign(scene, sampleHeight, {
+        x: sx,
+        z: sz,
+        yaw: spot.yaw,
+        label: 'CUESTA',
+      });
+    } else {
+      addDirectionSign(scene, sampleHeight, {
+        x: sx,
+        z: sz,
+        yaw: spot.yaw,
+        title: 'PUEBLA OBANDO',
+        subtitle: 'Casco urbano',
+        bg: '#0f4c81',
+        arrow: '←',
+      });
+    }
+  });
 
   const totalBuildings = realBuildingCount + fallbackHouseCount;
   if (missionEl) {
