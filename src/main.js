@@ -973,20 +973,6 @@ async function init() {
   let frameCounter = 0;
   let cameraInitialized = false;
 
-  function registerCollider(x, z, w, d, angle) {
-    const pad = 0.35 * CAR_SCALE;
-    const halfW = Math.max(0.5, w * 0.5 - pad);
-    const halfD = Math.max(0.5, d * 0.5 - pad);
-    colliders.push({
-      x,
-      z,
-      halfW,
-      halfD,
-      angle,
-      radius: Math.hypot(halfW, halfD),
-    });
-  }
-
   function resolveBuildingCollisions() {
     let totalPushX = 0;
     let totalPushZ = 0;
@@ -1127,6 +1113,98 @@ async function init() {
     }
   }
 
+  function createMinimap() {
+    const SIZE = 164;
+    const canvas = document.createElement('canvas');
+    canvas.id = 'minimap';
+    canvas.width = SIZE;
+    canvas.height = SIZE;
+    canvas.style.cssText =
+      'position:fixed;top:14px;right:14px;z-index:36;width:164px;height:164px;border-radius:14px;background:rgba(20,22,20,0.72);border:2px solid rgba(255,255,255,0.28);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 6px 18px rgba(0,0,0,0.35);pointer-events:none;';
+    document.body.appendChild(canvas);
+
+    const ctx = canvas.getContext('2d');
+    const RADIUS = SIZE * 0.5;
+    const RANGE_M = 220 * MAP_SCALE;
+    const scale = RADIUS / RANGE_M;
+
+    return function renderMinimap() {
+      ctx.clearRect(0, 0, SIZE, SIZE);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(RADIUS, RADIUS, RADIUS - 3, 0, Math.PI * 2);
+      ctx.clip();
+
+      const px = player.position.x;
+      const pz = player.position.z;
+
+      ctx.fillStyle = 'rgba(34, 40, 32, 0.85)';
+      ctx.fillRect(0, 0, SIZE, SIZE);
+
+      ctx.strokeStyle = '#c8c4bc';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < roadSegments.length; i++) {
+        const seg = roadSegments[i];
+        const ax = RADIUS + (seg.ax - px) * scale;
+        const az = RADIUS + (seg.az - pz) * scale;
+        const bx = RADIUS + (seg.bx - px) * scale;
+        const bz = RADIUS + (seg.bz - pz) * scale;
+
+        if (
+          (ax < -12 && bx < -12) ||
+          (ax > SIZE + 12 && bx > SIZE + 12) ||
+          (az < -12 && bz < -12) ||
+          (az > SIZE + 12 && bz > SIZE + 12)
+        ) {
+          continue;
+        }
+
+        ctx.lineWidth = Math.max(1.6, seg.width * scale * 0.9);
+        ctx.beginPath();
+        ctx.moveTo(ax, az);
+        ctx.lineTo(bx, bz);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = 'rgba(210, 140, 105, 0.65)';
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        const cx = RADIUS + (c.x - px) * scale;
+        const cz = RADIUS + (c.z - pz) * scale;
+        if (cx < -10 || cx > SIZE + 10 || cz < -10 || cz > SIZE + 10) continue;
+        const w = Math.max(2, c.halfW * 2 * scale);
+        const d = Math.max(2, c.halfD * 2 * scale);
+        ctx.fillRect(cx - w * 0.5, cz - d * 0.5, w, d);
+      }
+
+      ctx.save();
+      ctx.translate(RADIUS, RADIUS);
+      ctx.rotate(-player.rotation.y + Math.PI);
+      ctx.fillStyle = '#f6c927';
+      ctx.strokeStyle = '#181818';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(5.5, 6);
+      ctx.lineTo(0, 3);
+      ctx.lineTo(-5.5, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('N', RADIUS, 13);
+    };
+  }
+
+  const renderMinimap = createMinimap();
+
   function animate(nowMs) {
     requestAnimationFrame(animate);
 
@@ -1203,6 +1281,9 @@ async function init() {
     frameCounter++;
     if (frameCounter % 6 === 0) {
       updateCurrentStreet();
+    }
+    if (frameCounter % 2 === 0) {
+      renderMinimap();
     }
 
     renderer.render(scene, camera);
